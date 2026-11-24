@@ -8,7 +8,12 @@ val knightGame = providers.gradleProperty("knightGame")
 
 android {
     namespace = "com.knight.cookbook"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 0
+        }
+    }
+    buildToolsVersion = "37.0.0"
     ndkVersion = "30.0.16248370"
 
     signingConfigs {
@@ -23,7 +28,7 @@ android {
     defaultConfig {
         applicationId = "com.knight.cookbook"
         minSdk = 23
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "1.0"
 
