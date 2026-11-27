@@ -1,6 +1,8 @@
 //Magic attack effect with particle system
 #include "MagicAttackEffect.h"
 
+#include <cstdlib>
+
 MagicAttackEffect::MagicAttackEffect()
 {
     renderQueue = Component::eRenderQueueType::AlphaBlend;
@@ -108,7 +110,7 @@ void MagicAttackEffect::EmitParticles(float deltaTime)
 		particle.velocity.y = 1; 
         Vector3Add(particle.velocity, initialSpeed);
 
-        particle.life = particle.maxLife = 2.0f + float(rand()) / RAND_MAX * 2.0f; // Life in seconds
+        particle.life = particle.maxLife = 2.0f + float(std::rand()) / RAND_MAX * 2.0f; // Life in seconds
         particle.color = initialColor; // Initial color
 
         particles.push_back(particle);

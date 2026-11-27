@@ -19,6 +19,8 @@
 
 #include "BonusGameWorld02.h"
 
+#include <cstdlib>
+
 int main(int argc, char* argv[])
 {
 	BonusGameWorld02* KnightBonusGameWorld02 = new BonusGameWorld02();
@@ -52,7 +54,7 @@ void BonusGameWorld02::Start()
 	if (!_TerrainEntity->Create(_Scene))
 	{
 		TraceLog(LOG_ERROR, "<BonusGameWorld02.Start> Failed to create terrain entity!");
-		exit(-1);
+		std::exit(-1);
 	}
 
 	//Initialize a player entity, with finite state machine (FSM) for player control.
@@ -60,7 +62,7 @@ void BonusGameWorld02::Start()
 	if (!_PlayerEntity->Create(_Scene, _TerrainEntity))
 	{
 		TraceLog(LOG_ERROR, "<BonusGameWorld02.Start> Failed to create player entity!");
-		exit(-1);
+		std::exit(-1);
 	}
 
 	//Initialize a prop entity, which is a static object with game-specific purpose in 
@@ -70,7 +72,7 @@ void BonusGameWorld02::Start()
 	if (!propEntity->Create(_Scene, _TerrainEntity))
 	{
 		TraceLog(LOG_ERROR, "<BonusGameWorld02.Start> Failed to create prop entity!");
-		exit(-1);
+		std::exit(-1);
 	}
 
 	//Here we deliberately put terrain entity in the last element of the array.

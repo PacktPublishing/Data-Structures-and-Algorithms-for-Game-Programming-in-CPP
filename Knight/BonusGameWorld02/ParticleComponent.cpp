@@ -1,6 +1,8 @@
 //This is the same ParticleComponent.cpp file from Chapter 07 sample project, slightly modified.
 #include "ParticleComponent.h"
 
+#include <cstdlib>
+
 ParticleComponent::ParticleComponent()
 {
     renderQueue = Component::eRenderQueueType::AlphaBlend;
@@ -91,12 +93,12 @@ void ParticleComponent::EmitParticles(float deltaTime)
         particle.scale = 1.0f;
 
         // Random velocity with some upward direction
-        particle.velocity.x = (float(rand()) / RAND_MAX - 0.5f) * 2.0f;
-        particle.velocity.y = (float(rand()) / RAND_MAX) * 2.0f + 4.0f; // Upward velocity
-        particle.velocity.z = (float(rand()) / RAND_MAX - 0.5f) * 2.0f;
+        particle.velocity.x = (float(std::rand()) / RAND_MAX - 0.5f) * 2.0f;
+        particle.velocity.y = (float(std::rand()) / RAND_MAX) * 2.0f + 4.0f; // Upward velocity
+        particle.velocity.z = (float(std::rand()) / RAND_MAX - 0.5f) * 2.0f;
         Vector3Add(particle.velocity, initialSpeed);
 
-        particle.life = particle.maxLife = 2.0f + float(rand()) / RAND_MAX * 2.0f; // Life in seconds
+        particle.life = particle.maxLife = 2.0f + float(std::rand()) / RAND_MAX * 2.0f; // Life in seconds
         particle.color = initialColor; // Initial color
 
         particles.push_back(particle);
