@@ -10,6 +10,10 @@
       "ms-vscode.cpptools",
       "ms-vscode.cmake-tools"
     ]
+  },"settings": {
+    "cmake.debugConfig": {
+      "cwd": "${workspaceFolder}"
+    }
   }
 }
 
