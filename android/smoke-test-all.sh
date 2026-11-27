@@ -93,6 +93,14 @@ if [[ -n "$START_AT" ]]; then
     GAMES=("${FILTERED_GAMES[@]}")
 fi
 
+if [[ -z "${JAVA_HOME:-}" && "$(uname -s)" == Darwin ]]; then
+    if JAVA_HOME="$(/usr/libexec/java_home 2>/dev/null)"; then
+        export JAVA_HOME
+    elif [[ -x "/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/java" ]]; then
+        export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+    fi
+fi
+
 if command -v adb >/dev/null 2>&1; then
     ADB="$(command -v adb)"
 elif [[ -n "${ANDROID_HOME:-}" && -x "${ANDROID_HOME:-}/platform-tools/adb" ]]; then
@@ -153,7 +161,7 @@ for game in "${GAMES[@]}"; do
     echo
     echo "=== $game ==="
 
-    if ! "$GRADLEW" :app:assembleDebug "-PknightGame=$game" --no-parallel 2>&1 | tee "$SAMPLE_DIR/build.log"; then
+    if ! "$GRADLEW" -p "$SCRIPT_DIR" :app:assembleDebug "-PknightGame=$game" --no-parallel 2>&1 | tee "$SAMPLE_DIR/build.log"; then
         status="BuildFailed"; detail="Gradle build failed"
     elif [[ ! -f "$APK_PATH" ]]; then
         status="BuildFailed"; detail="APK was not produced at $APK_PATH"
