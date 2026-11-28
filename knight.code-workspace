@@ -3,17 +3,16 @@
   "settings": {
     "cmake.useCMakePresets": "always",
     "cmake.configureOnOpen": true,
-    "cmake.buildDirectory": "${workspaceFolder}/out/build/${presetName}"
+    "cmake.buildDirectory": "${workspaceFolder}/out/build/${presetName}",
+    "cmake.debugConfig": {
+      "cwd": "${workspaceFolder}"
+    }
   },
   "extensions": {
     "recommendations": [
       "ms-vscode.cpptools",
       "ms-vscode.cmake-tools"
     ]
-  },"settings": {
-    "cmake.debugConfig": {
-      "cwd": "${workspaceFolder}"
-    }
   }
 }
 
