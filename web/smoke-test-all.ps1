@@ -1,3 +1,5 @@
+# Run from web/: .\smoke-test-all.ps1
+# Run from the repository root: .\web\smoke-test-all.ps1
 [CmdletBinding()]
 param(
     [ValidateRange(1, 86400)]
@@ -23,7 +25,9 @@ function Invoke-LoggedCommand {
 
     $executable = $Command[0]
     $arguments = @($Command | Select-Object -Skip 1)
+    $LogPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LogPath)
     $previousErrorActionPreference = $ErrorActionPreference
+    Push-Location -LiteralPath $repoRoot
     $ErrorActionPreference = 'Continue'
     try {
         & $executable @arguments 2>&1 | Tee-Object -FilePath $LogPath | Out-Host
@@ -31,6 +35,7 @@ function Invoke-LoggedCommand {
     }
     finally {
         $ErrorActionPreference = $previousErrorActionPreference
+        Pop-Location
     }
 }
 $buildDirectory = Join-Path $repoRoot "out\build\$Preset"

@@ -12,7 +12,8 @@ SELECTED_GAMES=()
 
 usage() {
     cat <<'EOF'
-Usage: ./web/smoke-test-all.sh [options] [Game ...]
+Usage: ./smoke-test-all.sh [options] [Game ...] (from web/)
+       ./web/smoke-test-all.sh [options] [Game ...] (from repository root)
 
 Options:
   --seconds N       Run each game for N seconds (default: 120)
@@ -48,10 +49,13 @@ BUILD_DIR="$REPO_ROOT/out/build/$PRESET"
 GAME_LIST="$BUILD_DIR/knight-registered-games.txt"
 RUN_DIR="$RESULTS_ROOT/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$RUN_DIR"
-cmake --preset "$PRESET" 2>&1 | tee "$RUN_DIR/configure.log"
+(cd "$REPO_ROOT" && cmake --preset "$PRESET") 2>&1 | tee "$RUN_DIR/configure.log"
 configure_status=${PIPESTATUS[0]}
 ((configure_status == 0)) && [[ -f "$GAME_LIST" ]] || { echo "Initial CMake configure failed." >&2; exit 1; }
-mapfile -t ALL_GAMES < "$GAME_LIST"
+ALL_GAMES=()
+while IFS= read -r game || [[ -n "$game" ]]; do
+    ALL_GAMES+=("$game")
+done < "$GAME_LIST"
 
 contains_game() { local wanted="$1" game; for game in "${ALL_GAMES[@]}"; do [[ "$game" == "$wanted" ]] && return 0; done; return 1; }
 if ((${#SELECTED_GAMES[@]})); then
@@ -83,9 +87,9 @@ echo "Results: $RUN_DIR"
 for game in "${GAMES[@]}"; do
     SAMPLE_DIR="$RUN_DIR/$game"; mkdir -p "$SAMPLE_DIR"
     status=Pass; detail=""; echo; echo "=== $game ==="
-    if ! cmake --preset "$PRESET" "-DKNIGHT_GAME=$game" 2>&1 | tee "$SAMPLE_DIR/configure.log"; then
+    if ! (cd "$REPO_ROOT" && cmake --preset "$PRESET" "-DKNIGHT_GAME=$game") 2>&1 | tee "$SAMPLE_DIR/configure.log"; then
         status=ConfigureFailed; detail="CMake configure failed"
-    elif ! cmake --build --preset "$PRESET" --target "$game" 2>&1 | tee "$SAMPLE_DIR/build.log"; then
+    elif ! (cd "$REPO_ROOT" && cmake --build --preset "$PRESET" --target "$game") 2>&1 | tee "$SAMPLE_DIR/build.log"; then
         status=BuildFailed; detail="CMake build failed"
     fi
     HTML_PATH="$BUILD_DIR/bin/$game.html"
