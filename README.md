@@ -19,6 +19,19 @@ Zhenyu George Li, Charles Shih-I Yeh</p>
 </p>
 
 <details open> 
+  <summary><h2>November 2026 Cross-Platform Update</summary>
+<p>
+<ul>
+  <li>Add new cross-platform CMake build support. You can now build and run all sample projects on Windows, MacOS, Android device, and inside modern web browsers like Chrome, Safari, Edge, etc.</li>
+  <li>Readers who only have Mac computer/laptop now can build and run samples using XCode or VS Code, no need to hand pick files to make them work on your Mac.</li>
+  <li>A new 37 pages free Cross-platform Build e-cookbook under the BonusFreeBooklets/SampleMiniCookbooks/ folder is released to explain how to use the new CMake build system.</li>
+  <li>Stil love to use old Visual Studio 2022 to work on sample code? No problem, we keep them working too.</li>
+  <li>Add additoal support for GLSL 1.0 shaders to make the samples work on WebGL 1.0 and some Android devices.</li>
+<ul>
+</p>
+</details>
+
+<details open> 
   <summary><h2>November 2026 update</summary>
 <p>
 <ul>
