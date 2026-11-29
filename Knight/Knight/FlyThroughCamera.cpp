@@ -23,10 +23,10 @@ bool FlyThroughCamera::Update(float ElapsedSeconds)
     if (lookPointer.down) {
         // Adjust yaw and pitch based on mouse movement
         yaw += delta.x * sensitivity;
-        pitch -= delta.x * sensitivity;
+        pitch -= delta.y * sensitivity;  // Vertical drag tilts the camera
 
         // Clamp pitch to avoid flipping
-        const float pitchLimit = DEG2RAD*45; // Just below 90 degrees
+        const float pitchLimit = DEG2RAD*45; // 45 degrees above or below the target
         if (pitch > pitchLimit) pitch = pitchLimit;
         if (pitch < -pitchLimit) pitch = -pitchLimit;
     }
@@ -48,21 +48,25 @@ bool FlyThroughCamera::Update(float ElapsedSeconds)
         -sinf(yaw)
     };
 
+    // moveSpeed is world units per frame at 60 FPS; scale by frame time so the
+    // camera pans at the same speed at any frame rate (uncapped demos included).
+    const float step = moveSpeed * 60.0f * ElapsedSeconds;
+
     if (Knight::Instance->Input.IsKeyDown(KEY_UP)) {
-        _Camera.target.x -= forward.x * moveSpeed;
-        _Camera.target.z -= forward.z * moveSpeed;
+        _Camera.target.x -= forward.x * step;
+        _Camera.target.z -= forward.z * step;
     }
     if (Knight::Instance->Input.IsKeyDown(KEY_DOWN)) {
-        _Camera.target.x += forward.x * moveSpeed;
-        _Camera.target.z += forward.z * moveSpeed;
+        _Camera.target.x += forward.x * step;
+        _Camera.target.z += forward.z * step;
     }
     if (Knight::Instance->Input.IsKeyDown(KEY_RIGHT)) {
-        _Camera.target.x += right.x * moveSpeed;
-        _Camera.target.z += right.z * moveSpeed;
+        _Camera.target.x += right.x * step;
+        _Camera.target.z += right.z * step;
     }
     if (Knight::Instance->Input.IsKeyDown(KEY_LEFT)) {
-        _Camera.target.x -= right.x * moveSpeed;
-        _Camera.target.z -= right.z * moveSpeed;
+        _Camera.target.x -= right.x * step;
+        _Camera.target.z -= right.z * step;
     }
 
     // Two-finger drag on touch screens: the ground follows the fingers.
