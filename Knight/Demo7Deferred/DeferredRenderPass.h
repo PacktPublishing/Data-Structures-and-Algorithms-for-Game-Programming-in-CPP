@@ -16,6 +16,8 @@ public:
     // The depth pass renders the shadow map of Scene::Lights[SunLightIndex] each frame.
     void SetShadowSource(LitDepthRenderPass* depthPass) { shadowSource = depthPass; }
     bool IsPaused() const { return paused; }
+    void ToggleNormalMapping() { normalMapping = !normalMapping; }
+    bool IsNormalMapping() const { return normalMapping; }
 
     bool Create(Scene* scene) override;
     bool Create(Scene* scene, int width, int height);
@@ -65,6 +67,7 @@ private:
     float time = 0.0f;
     bool paused = false;
     bool showMarkers = true;
+    bool normalMapping = true;
     Mode mode = Shaded;
     int positionTextureUnit = 0;
     int normalTextureUnit = 1;

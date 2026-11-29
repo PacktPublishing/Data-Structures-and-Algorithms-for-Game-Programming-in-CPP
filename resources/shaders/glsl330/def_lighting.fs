@@ -4,7 +4,21 @@ in vec2 fragTexCoord;
 #ifdef FORWARD_PASS
 in vec3 fragPosition;
 in vec3 fragNormal;
+in vec4 fragTangent;
 uniform sampler2D texture0;
+uniform sampler2D texture2;  // Tangent-space normal map
+uniform int useNormalMap;
+
+// Same normal-map logic as def_geometry.fs, so forward and deferred match.
+vec3 SurfaceNormal()
+{
+    vec3 N = normalize(fragNormal);
+    if (useNormalMap == 0) return N;
+    vec3 T = normalize(fragTangent.xyz - N*dot(N, fragTangent.xyz));
+    vec3 B = cross(N, T)*fragTangent.w;
+    vec3 tangentNormal = texture(texture2, fragTexCoord).rgb*2.0 - 1.0;
+    return normalize(mat3(T, B, N)*tangentNormal);
+}
 #else
 uniform sampler2D gPosition;
 uniform sampler2D gNormal;
@@ -27,6 +41,8 @@ uniform vec3 sunColor;
 uniform mat4 lightVP;            // Exact view-projection used to render the shadow map
 uniform sampler2D shadowMap;
 uniform int shadowMapResolution;
+uniform float shadowNormalOffset;  // World units to push the lookup off the surface (~1.5 texels)
+uniform vec2 shadowDepthBias;      // Depth-buffer units: x constant, y extra at grazing angles
 
 out vec4 fragColor;
 
@@ -37,14 +53,15 @@ float SunVisibility(vec3 position, vec3 normal, vec3 toLight)
 
     float NdotL = clamp(dot(normal, toLight), 0.0, 1.0);
     // Normal offset: look up a point slightly off the surface to avoid shadow acne.
-    vec4 lightSpace = lightVP*vec4(position + normal*0.02, 1.0);
+    vec4 lightSpace = lightVP*vec4(position + normal*shadowNormalOffset, 1.0);
     vec3 coords = lightSpace.xyz/lightSpace.w*0.5 + 0.5;
-    // Outside the shadow map is treated as lit.
-    if (coords.z > 1.0 || coords.x < 0.0 || coords.x > 1.0 || coords.y < 0.0 || coords.y > 1.0)
-        return 1.0;
+    // The shadow map only covers a range around the camera; beyond it everything is lit.
+    vec2 edgeDistance = abs(coords.xy*2.0 - 1.0);
+    float edge = max(edgeDistance.x, edgeDistance.y);
+    if (coords.z > 1.0 || edge >= 1.0) return 1.0;
 
     // Slope-scaled depth bias, larger where the surface grazes the light.
-    float bias = max(0.0015*(1.0 - NdotL), 0.0003);
+    float bias = shadowDepthBias.x + shadowDepthBias.y*(1.0 - NdotL);
     vec2 texelSize = vec2(1.0/float(shadowMapResolution));
     float lit = 0.0;
     // 3x3 percentage-closer filtering softens the shadow edge.
@@ -56,13 +73,14 @@ float SunVisibility(vec3 position, vec3 normal, vec3 toLight)
             lit += coords.z - bias > occluderDepth ? 0.0 : 1.0;
         }
     }
-    return lit/9.0;
+    // Fade shadows out over the outer 15% of the map so its border never shows as a line.
+    return mix(lit/9.0, 1.0, smoothstep(0.85, 1.0, edge));
 }
 
 void main()
 {
 #ifdef FORWARD_PASS
-    vec3 normal = normalize(fragNormal);
+    vec3 normal = SurfaceNormal();
     vec4 albedoSpec = vec4(texture(texture0, fragTexCoord).rgb, 0.5);
 #else
     gl_FragDepth = writeDepth != 0 ? texture(gDepth, fragTexCoord).r : 0.0;

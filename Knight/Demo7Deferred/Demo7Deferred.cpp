@@ -31,81 +31,138 @@ void Demo7Deferred::Start()
     sun.color = Color{ 255, 244, 225, 255 };
     sun.dirty = true;
 
-    // Load a handful of textures once and share them between the models at random.
-    std::mt19937 random(2024);
-    const char* textureFiles[] = {
-        "textures/P4.png", "textures/P9.png", "textures/P10.png", "textures/P11.png",
-        "textures/P12.png", "textures/P13.png", "textures/P14.png", "textures/stonewall.png",
-        "textures/demoart.png", "textures/lake.png", "models/obj/wall_diffuse.png"
-    };
-    for (const char* file : textureFiles)
-    {
+    // Stone wall color + tangent-space normal map from Demo6NormalMap, shared by every model.
+    const auto loadSharedTexture = [&](const char* file) {
         Texture2D texture = LoadTextureForPlatform((Config.ResourcesBasePath + file).c_str());
-        if (texture.id == 0) continue;
-        SetTextureFilter(texture, TEXTURE_FILTER_BILINEAR);
+        if (texture.id == 0) return texture;
+        GenTextureMipmaps(&texture);  // Mipmapped normals avoid sparkling bumps in the distance
+        SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
         sharedTextures.push_back(texture);
-    }
-    std::uniform_int_distribution<size_t> pickTexture(0, sharedTextures.empty() ? 0 : sharedTextures.size() - 1);
-    const auto applyRandomTexture = [&](ModelComponent* model) {
-        if (sharedTextures.empty()) return;
-        model->GetModel()->materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = sharedTextures[pickTexture(random)];
+        return texture;
     };
-    std::uniform_real_distribution<float> spinSpeed(-60.0f, 60.0f);
+    const Texture2D stoneColor = loadSharedTexture("textures/stonewall.png");
+    const Texture2D stoneNormals = loadSharedTexture("textures/stonewall_n.png");
+
+    // Gives every material the stone textures and every mesh the tangents normal mapping needs.
+    const auto applyStoneMaterial = [&](ModelComponent* modelComponent) {
+        Model* model = modelComponent->GetModel();
+        for (int i = 0; i < model->materialCount; ++i)
+        {
+            model->materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = stoneColor;
+            model->materials[i].maps[MATERIAL_MAP_NORMAL].texture = stoneNormals;
+        }
+        for (int i = 0; i < model->meshCount; ++i)
+            GenMeshTangents(&model->meshes[i]);
+        modelComponent->castShadow = Component::eShadowCastingType::Shadow;
+        modelComponent->receiveShadow = true;
+    };
 
     SceneActor* floor = _Scene->CreateSceneObject<SceneActor>("Floor");
-    floor->Position = Vector3{ 0.0f, -0.55f, 0.0f };
+    floor->Position = Vector3{ 0.0f, -0.5f, 0.0f };
     ModelComponent* floorModel = floor->CreateAndAddComponent<ModelComponent>();
-    floorModel->LoadFromMesh(GenMeshCube(14.0f, 0.1f, 14.0f),
-        (Config.ResourcesBasePath + "textures/P8.png").c_str());
+    // A plane, not a thin cube: LoadFromMesh smooths normals, which bends a thin cube's
+    // top-face normals toward its edges and shades the floor with a gradient.
+    // 140x140 world: tile the wood texture 10x10 so planks keep their original size.
+    Mesh floorMesh = GenMeshPlane(FloorSize, FloorSize, 1, 1);
+    for (int i = 0; i < floorMesh.vertexCount*2; ++i) floorMesh.texcoords[i] *= FloorSize/14.0f;
+    UpdateMeshBuffer(floorMesh, 1, floorMesh.texcoords, floorMesh.vertexCount*2*sizeof(float), 0);
+    floorModel->LoadFromMesh(floorMesh, (Config.ResourcesBasePath + "textures/P8.png").c_str());
     floorModel->receiveShadow = true;
-
-    const Vector3 positions[] = {
-        { 0.0f, 0.0f, 0.0f }, { -2.5f, 0.0f, -2.0f }, { 2.5f, 0.0f, -2.0f },
-        { -2.5f, 0.0f, 2.0f }, { 2.5f, 0.0f, 2.0f }
-    };
-    for (int i = 0; i < 5; ++i)
-    {
-        SceneActor* cube = _Scene->CreateSceneObject<SceneActor>(TextFormat("Cube %d", i + 1));
-        cube->Position = positions[i];
-        cube->Rotation.y = i * 18.0f;
-        ModelComponent* cubeModel = cube->CreateAndAddComponent<ModelComponent>();
-        cubeModel->LoadFromMesh(GenMeshCube(1.0f, 1.0f + 0.35f * i, 1.0f));
-        applyRandomTexture(cubeModel);
-        cubeModel->castShadow = Component::eShadowCastingType::Shadow;
-        cubeModel->receiveShadow = true;
-        // Cubes spin around their vertical axis so their shadows sweep across the floor.
-        spinners.push_back({ cube, Vector3{ 0.0f, 25.0f + 12.0f*i, 0.0f } });
-    }
+    Texture2D& floorTexture = floorModel->GetModel()->materials[0].maps[MATERIAL_MAP_DIFFUSE].texture;
+    GenTextureMipmaps(&floorTexture);  // Distant planks would shimmer without mipmaps
+    SetTextureFilter(floorTexture, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(floorTexture, TEXTURE_WRAP_REPEAT);
 
     // Keep the geometry and camera identical when switching lighting paths.
-    // A sparse 4x4 grid of rings floats above the cubes, so their shadows fall
-    // cleanly onto the cubes and the floor instead of into a pile of geometry.
-    for (int z = 0; z < 4; ++z)
+    // Four stone wells (well.obj from Demo6NormalMap) slowly turn so their shadows sweep the floor.
+    const Vector3 wellPositions[] = {
+        { -3.6f, -0.5f, -3.2f }, { 3.6f, -0.5f, -3.2f }, { -3.6f, -0.5f, 3.2f }, { 3.6f, -0.5f, 3.2f }
+    };
+    for (int i = 0; i < 4; ++i)
     {
-        for (int x = 0; x < 4; ++x)
-        {
-            const int index = z*4 + x;
-            SceneActor* ring = _Scene->CreateSceneObject<SceneActor>(TextFormat("Ring %d", index));
-            ring->Position = Vector3{ -4.5f + x*3.0f, 2.0f + 0.4f*(index%3), -4.5f + z*3.0f };
-            ring->Rotation = Vector3{ 25.0f + 17.0f*(index%7), 31.0f*(index%11), 0.0f };
-            ModelComponent* ringModel = ring->CreateAndAddComponent<ModelComponent>();
-            ringModel->LoadFromMesh(GenMeshTorus(0.36f, 1.45f, 32, 32));
-            applyRandomTexture(ringModel);
-            ringModel->castShadow = Component::eShadowCastingType::Shadow;
-            ringModel->receiveShadow = true;
-            // Every other ring tumbles; the rest stay put as a stable reference.
-            if (index % 2 == 0)
-                spinners.push_back({ ring, Vector3{ spinSpeed(random), spinSpeed(random), 0.0f } });
-        }
+        SceneActor* well = _Scene->CreateSceneObject<SceneActor>(TextFormat("Well %d", i + 1));
+        well->Position = wellPositions[i];
+        well->Scale = Vector3{ 0.35f, 0.35f, 0.35f };
+        well->Rotation.y = i*40.0f;
+        ModelComponent* wellModel = well->CreateAndAddComponent<ModelComponent>();
+        wellModel->Load3DModel((Config.ResourcesBasePath + "models/obj/well.obj").c_str());
+        applyStoneMaterial(wellModel);
+        spinners.push_back({ well, Vector3{ 0.0f, i % 2 == 0 ? 12.0f : -12.0f, 0.0f } });
     }
 
-    // Knight library shadow-map pass. A tight orthographic volume around the
-    // 14x14 floor keeps shadow texels small (about 1 cm) and depth precise.
+    // Animated Suzanne heads (suzanne.m3d from Demo6NormalMap) in the middle, also turning.
+    const Vector3 headPositions[] = { { -1.6f, 0.6f, 0.0f }, { 1.6f, 0.6f, 0.0f }, { 0.0f, 0.6f, -1.8f } };
+    for (int i = 0; i < 3; ++i)
+    {
+        SceneActor* head = _Scene->CreateSceneObject<SceneActor>(TextFormat("Suzanne %d", i + 1));
+        head->Position = headPositions[i];
+        head->Rotation.y = i*120.0f;
+        ModelComponent* headModel = head->CreateAndAddComponent<ModelComponent>();
+        headModel->Load3DModel((Config.ResourcesBasePath + "models/m3d/suzanne.m3d").c_str());
+        headModel->SetAnimation(10);
+        applyStoneMaterial(headModel);
+        spinners.push_back({ head, Vector3{ 0.0f, 20.0f, 0.0f } });
+    }
+
+    // Scatter more normal-mapped wells and heads across the large floor to explore with the camera.
+    // Rejection sampling keeps them apart and out of the original cluster in the middle.
+    std::mt19937 random(7);
+    const float halfExtent = FloorSize*0.5f - 4.0f;
+    std::uniform_real_distribution<float> coordinate(-halfExtent, halfExtent);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    std::vector<Vector2> placed = { { 0.0f, 0.0f } };
+    const auto findSpot = [&](Vector2& spot) {
+        for (int attempt = 0; attempt < 200; ++attempt)
+        {
+            spot = { coordinate(random), coordinate(random) };
+            bool clear = Vector2Length(spot) > 9.0f;
+            for (size_t i = 1; clear && i < placed.size(); ++i)
+                clear = Vector2Distance(spot, placed[i]) > 6.0f;
+            if (clear) { placed.push_back(spot); return true; }
+        }
+        return false;
+    };
+    const int extraWells = 26;
+    const int extraHeads = 14;
+    for (int i = 0; i < extraWells + extraHeads; ++i)
+    {
+        Vector2 spot;
+        if (!findSpot(spot)) break;
+        const bool isWell = i < extraWells;
+        SceneActor* actor = _Scene->CreateSceneObject<SceneActor>(
+            TextFormat(isWell ? "Outer Well %d" : "Outer Suzanne %d", i + 1));
+        actor->Rotation.y = unit(random)*360.0f;
+        ModelComponent* model = actor->CreateAndAddComponent<ModelComponent>();
+        if (isWell)
+        {
+            const float scale = 0.28f + 0.17f*unit(random);
+            actor->Scale = Vector3{ scale, scale, scale };
+            actor->Position = Vector3{ spot.x, -0.5f, spot.y };
+            model->Load3DModel((Config.ResourcesBasePath + "models/obj/well.obj").c_str());
+        }
+        else
+        {
+            const float scale = 0.8f + 0.6f*unit(random);
+            actor->Scale = Vector3{ scale, scale, scale };
+            actor->Position = Vector3{ spot.x, -0.5f + 1.1f*scale, spot.y };
+            model->Load3DModel((Config.ResourcesBasePath + "models/m3d/suzanne.m3d").c_str());
+            model->SetAnimation(10);
+        }
+        applyStoneMaterial(model);
+        if (i % 3 == 0)
+            spinners.push_back({ actor, Vector3{ 0.0f, (unit(random) - 0.5f)*40.0f, 0.0f } });
+    }
+
+    // Knight library shadow-map pass. Covering the whole 140x140 world with one 2048 map would
+    // give 7 cm texels; instead a ShadowRange-wide box follows the camera (2 cm texels) and
+    // shadows fade out at its edge. See UpdateShadowVolume().
+    sunDirection = Vector3Normalize(Vector3Subtract(sun.target, sun.position));
     shadowPass = new LitDepthRenderPass();
-    shadowPass->ShadowExtent = 22.0f;
-    shadowPass->ShadowNear = 2.0f;
-    shadowPass->ShadowFar = 40.0f;
+    shadowPass->ShadowExtent = ShadowRange;
+    shadowPass->ShadowNear = 1.0f;
+    shadowPass->ShadowFar = SunDistance*2.0f;
     shadowPass->Create(_Scene);
+    UpdateShadowVolume();
 
 #if !defined(PLATFORM_WEB) && !defined(PLATFORM_ANDROID)
     // Depth textures only fill the red channel; copy it to RGB so the thumbnail reads as grayscale.
@@ -138,6 +195,7 @@ void Demo7Deferred::Update(float elapsedSeconds)
         if (IsKeyPressed(KEY_SIX)) deferredPass->SetMode(DeferredRenderPass::ShadowOnly);
         if (IsKeyPressed(KEY_SPACE)) deferredPass->TogglePause();
         if (IsKeyPressed(KEY_M)) deferredPass->ToggleMarkers();
+        if (IsKeyPressed(KEY_N)) deferredPass->ToggleNormalMapping();
         deferredPass->Advance(elapsedSeconds);
 
         if (!deferredPass->IsPaused())
@@ -155,10 +213,42 @@ void Demo7Deferred::Update(float elapsedSeconds)
     __super::Update(elapsedSeconds);
 }
 
+// Centers the sun's orthographic shadow box on what the camera is looking at.
+// The center is snapped to whole shadow-map texels in light space: moving the box by
+// fractions of a texel would resample the scene differently each frame and make
+// shadow edges shimmer while the camera moves.
+void Demo7Deferred::UpdateShadowVolume()
+{
+    if (pMainCamera == nullptr || shadowPass == nullptr) return;
+    const Camera3D* camera = pMainCamera->GetCamera3D();
+
+    // Shift the box a quarter of its width past the camera target, where most of the view is.
+    Vector3 viewForward = Vector3Subtract(camera->target, camera->position);
+    viewForward.y = 0.0f;
+    if (Vector3LengthSqr(viewForward) > 0.0001f) viewForward = Vector3Normalize(viewForward);
+    Vector3 center = Vector3Add(camera->target, Vector3Scale(viewForward, ShadowRange*0.25f));
+    center.y = 0.0f;
+
+    // Light space has a fixed orientation (the sun never rotates), so snapping the
+    // center's light-space x/y to the texel grid keeps every texel at a stable world spot.
+    const Matrix lightView = MatrixLookAt(Vector3Zero(), sunDirection, Vector3{ 0.0f, 1.0f, 0.0f });
+    const float texelSize = ShadowRange/(float)shadowPass->shadowMapResolution;
+    Vector3 lightSpace = Vector3Transform(center, lightView);
+    lightSpace.x = floorf(lightSpace.x/texelSize)*texelSize;
+    lightSpace.y = floorf(lightSpace.y/texelSize)*texelSize;
+    center = Vector3Transform(lightSpace, MatrixInvert(lightView));
+
+    LightData& sun = _Scene->Lights[DeferredRenderPass::SunLightIndex];
+    sun.target = center;
+    sun.position = Vector3Subtract(center, Vector3Scale(sunDirection, SunDistance));
+    sun.dirty = true;
+}
+
 void Demo7Deferred::DrawOffscreen()
 {
     // Render the sun's shadow map before the G-buffer and lighting passes read it.
     if (shadowPass == nullptr) return;
+    UpdateShadowVolume();
     shadowPass->BeginScene();
     shadowPass->Render();
     shadowPass->EndScene();
@@ -180,6 +270,10 @@ void Demo7Deferred::DrawGUI()
     DrawText(TextFormat("[M] toggle light markers  |  %.2f ms/frame (uncapped)", GetFrameTime()*1000.0f),
         10, 108, 24, RAYWHITE);
     DrawText("Sun light casts a PCF shadow  |  [6] shadow visibility", 10, 138, 24, RAYWHITE);
+    DrawText(TextFormat("[N] normal mapping: %s",
+        deferredPass != nullptr && deferredPass->IsNormalMapping() ? "ON" : "OFF"), 10, 168, 24, RAYWHITE);
+    DrawText(TextFormat("Arrow keys move  |  right-drag turn  |  wheel zoom  |  shadows within %.0f units of view",
+        ShadowRange*0.5f), 10, 198, 24, RAYWHITE);
 
     if (shadowPass != nullptr)
     {
@@ -242,4 +336,5 @@ void Demo7Deferred::OnConfigureInput()
     Input.AddKeyButton(KEY_THREE, "ALB", TouchButtonAnchor::TopRight);
     Input.AddKeyButton(KEY_FOUR, "DEFERRED", TouchButtonAnchor::TopRight);
     Input.AddKeyButton(KEY_SIX, "SHADOW", TouchButtonAnchor::TopRight);
+    Input.AddKeyButton(KEY_N, "NMAP", TouchButtonAnchor::TopRight);
 }

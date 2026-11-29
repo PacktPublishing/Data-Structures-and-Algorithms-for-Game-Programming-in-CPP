@@ -134,10 +134,30 @@ void DeferredRenderPass::EndScene()
     pScene->_CurrentRenderPass = nullptr;
 }
 
+// A model is normal mapped when it has a normal map texture and tangents to build the TBN basis from.
+static bool HasNormalMap(Component* component)
+{
+    ModelComponent* modelComponent = dynamic_cast<ModelComponent*>(component);
+    if (modelComponent == nullptr) return false;
+    const Model* model = modelComponent->GetModel();
+    if (model->meshCount == 0 || model->meshes[0].tangents == nullptr) return false;
+    for (int i = 0; i < model->materialCount; ++i)
+        if (model->materials[i].maps[MATERIAL_MAP_NORMAL].texture.id != 0) return true;
+    return false;
+}
+
 void DeferredRenderPass::DrawGeometry()
 {
+    // Hints.pOverrideShader is the G-buffer shader, or the forward shader in forward mode.
+    const Shader& shader = *Hints.pOverrideShader;
+    const int useNormalMapLoc = GetShaderLocation(shader, "useNormalMap");
     for (const auto& entry : pScene->_RenderQueue.Geometry)
+    {
+        // Models are drawn immediately (not batched), so a per-model uniform is safe here.
+        const int useNormalMap = normalMapping && HasNormalMap(entry.pComponent) ? 1 : 0;
+        SetShaderValue(shader, useNormalMapLoc, &useNormalMap, SHADER_UNIFORM_INT);
         entry.pComponent->Draw(&Hints);
+    }
 }
 
 const char* DeferredRenderPass::ModeName() const
@@ -260,6 +280,18 @@ void DeferredRenderPass::UploadSun(Shader shader)
     if (shadowSource == nullptr) return;
     SetShaderValueMatrix(shader, GetShaderLocation(shader, "lightVP"), shadowSource->LightViewProj[SunLightIndex]);
     SetShaderValue(shader, GetShaderLocation(shader, "shadowMapResolution"), &shadowSource->shadowMapResolution, SHADER_UNIFORM_INT);
+
+    // Derive the bias from the shadow map's real texel size and depth range, so it stays
+    // right when the shadow area or clip planes change. An orthographic depth buffer is
+    // linear: one world unit along the light is 1/(far - near) depth units.
+    const float texelWorld = shadowSource->ShadowExtent/(float)shadowSource->shadowMapResolution;
+    const bool customClip = shadowSource->ShadowFar > shadowSource->ShadowNear && shadowSource->ShadowNear > 0.0f;
+    const float depthRange = customClip ? shadowSource->ShadowFar - shadowSource->ShadowNear
+                                        : (float)(rlGetCullDistanceFar() - rlGetCullDistanceNear());
+    const float normalOffset = 1.5f*texelWorld;
+    const Vector2 depthBias = { 1.0f*texelWorld/depthRange, 4.0f*texelWorld/depthRange };
+    SetShaderValue(shader, GetShaderLocation(shader, "shadowNormalOffset"), &normalOffset, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(shader, GetShaderLocation(shader, "shadowDepthBias"), &depthBias, SHADER_UNIFORM_VEC2);
 }
 
 void DeferredRenderPass::BindShadowMap()
