@@ -15,14 +15,20 @@
       "displayName": "Windows Visual Studio 2022 x64",
       "inherits": "base",
       "generator": "Visual Studio 17 2022",
-      "architecture": "x64"
+      "architecture": "x64",
+      "cacheVariables": {
+        "KNIGHT_BUILD_ALL_GAMES": "ON"
+      }
     },
     {
       "name": "vs2026",
       "displayName": "Windows Visual Studio 2026 x64",
       "inherits": "base",
       "generator": "Visual Studio 18 2026",
-      "architecture": "x64"
+      "architecture": "x64",
+      "cacheVariables": {
+        "KNIGHT_BUILD_ALL_GAMES": "ON"
+      }
     },
     {
       "name": "ninja-debug",
