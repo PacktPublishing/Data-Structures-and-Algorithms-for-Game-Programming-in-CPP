@@ -23,6 +23,17 @@ public:
 
 	int ShadowMapsLocs[NUM_MAX_LIGHTS] = { 0 };
 
+	// Light view-projection matrix actually used to render each shadow map.
+	// Receivers must use this exact matrix to project into the shadow map.
+	Matrix LightViewProj[NUM_MAX_LIGHTS] = {};
+
+	// Orthographic shadow volume: ShadowExtent is the height (and width) of the
+	// light's view in world units. ShadowNear/ShadowFar of 0 keep rlgl's
+	// default clip planes; tighter planes give better depth precision.
+	float ShadowExtent = 45.0f;
+	float ShadowNear = 0.0f;
+	float ShadowFar = 0.0f;
+
 	Shader depthShader = { 0 };
 
 	OrthogonalCamera *pLightCamera = nullptr;

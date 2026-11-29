@@ -1,4 +1,5 @@
 #include "DeferredRenderPass.h"
+#include "LitDepthRenderPass.h"
 
 #include "rlgl.h"
 
@@ -39,7 +40,10 @@ bool DeferredRenderPass::Create(Scene* scene, int width, int height)
     SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "gAlbedo"), &albedoTextureUnit, SHADER_UNIFORM_SAMPLER2D);
     const int depthUnit = 3;
     SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "gDepth"), &depthUnit, SHADER_UNIFORM_SAMPLER2D);
+    SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "shadowMap"), &ShadowTextureUnit, SHADER_UNIFORM_SAMPLER2D);
     rlDisableShader();
+    // The forward comparison path samples the same shadow map unit.
+    SetShaderValue(forwardShader, GetShaderLocation(forwardShader, "shadowMap"), &ShadowTextureUnit, SHADER_UNIFORM_SAMPLER2D);
 
     std::mt19937 random(7);
     std::uniform_real_distribution<float> phase(0.0f, 2.0f*PI);
@@ -96,9 +100,12 @@ void DeferredRenderPass::Render()
     {
         ClearBackground(Color{ 13, 15, 20, 255 });
         UploadLights(forwardShader);
+        UploadSun(forwardShader);
+        BindShadowMap();
         Hints.pOverrideShader = &forwardShader;
         DrawGeometry();
         Hints.pOverrideShader = &geometryShader;
+        UnbindShadowMap();
         DrawLightMarkers();
         return;
     }
@@ -141,6 +148,7 @@ const char* DeferredRenderPass::ModeName() const
     case Normal: return "NORMAL BUFFER";
     case Albedo: return "ALBEDO BUFFER";
     case Forward: return "FORWARD LIGHTING";
+    case ShadowOnly: return "SUN SHADOW (PCF) VISIBILITY";
     default: return "DEFERRED LIGHTING";
     }
 }
@@ -154,8 +162,10 @@ bool DeferredRenderPass::CreateGBuffer(int width, int height)
     if (gBuffer.framebufferId == 0) return false;
 
     rlEnableFramebuffer(gBuffer.framebufferId);
-    gBuffer.positionTextureId = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16, 1);
-    gBuffer.normalTextureId = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16, 1);
+    // RGBA float formats are color-renderable on every desktop GL 3.3+/macOS driver (RGB float is not guaranteed).
+    // Positions use 32-bit floats: half floats lose ~4 mm at 8 units, which shows up as shadow acne.
+    gBuffer.positionTextureId = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
+    gBuffer.normalTextureId = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1);
     gBuffer.albedoTextureId = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
     gBuffer.depthTextureId = rlLoadTextureDepth(width, height, false);
     rlActiveDrawBuffers(3);
@@ -185,6 +195,7 @@ void DeferredRenderPass::ReleaseGBuffer()
 void DeferredRenderPass::DrawLightingPass()
 {
     if (mode == Shaded) UploadLights(lightingShader);
+    if (mode == Shaded || mode == ShadowOnly) UploadSun(lightingShader);
     const int view = mode;
     SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "displayMode"), &view, SHADER_UNIFORM_INT);
 
@@ -205,7 +216,9 @@ void DeferredRenderPass::DrawLightingPass()
     rlEnableTexture(gBuffer.albedoTextureId);
     rlActiveTextureSlot(3);
     rlEnableTexture(gBuffer.depthTextureId);
+    BindShadowMap();
     rlLoadDrawQuad();
+    UnbindShadowMap();
     for (int unit = 3; unit >= 0; --unit)
     {
         rlActiveTextureSlot(unit);
@@ -231,6 +244,38 @@ void DeferredRenderPass::UploadLights(Shader shader)
     SetShaderValue(shader, GetShaderLocation(shader, "viewPosition"), &camera, SHADER_UNIFORM_VEC3);
     SetShaderValueV(shader, GetShaderLocation(shader, "lightPositions[0]"), positions, SHADER_UNIFORM_VEC3, LightCount);
     SetShaderValueV(shader, GetShaderLocation(shader, "lightColors[0]"), colors, SHADER_UNIFORM_VEC3, LightCount);
+}
+
+void DeferredRenderPass::UploadSun(Shader shader)
+{
+    const LightData& sun = pScene->Lights[SunLightIndex];
+    const int sunEnabled = sun.enabled ? 1 : 0;
+    const int shadowEnabled = sun.enabled && shadowSource != nullptr ? 1 : 0;
+    const Vector3 direction = Vector3Normalize(Vector3Subtract(sun.target, sun.position));
+    const Vector3 color = { sun.color.r/255.0f, sun.color.g/255.0f, sun.color.b/255.0f };
+    SetShaderValue(shader, GetShaderLocation(shader, "sunEnabled"), &sunEnabled, SHADER_UNIFORM_INT);
+    SetShaderValue(shader, GetShaderLocation(shader, "shadowEnabled"), &shadowEnabled, SHADER_UNIFORM_INT);
+    SetShaderValue(shader, GetShaderLocation(shader, "sunDirection"), &direction, SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader, GetShaderLocation(shader, "sunColor"), &color, SHADER_UNIFORM_VEC3);
+    if (shadowSource == nullptr) return;
+    SetShaderValueMatrix(shader, GetShaderLocation(shader, "lightVP"), shadowSource->LightViewProj[SunLightIndex]);
+    SetShaderValue(shader, GetShaderLocation(shader, "shadowMapResolution"), &shadowSource->shadowMapResolution, SHADER_UNIFORM_INT);
+}
+
+void DeferredRenderPass::BindShadowMap()
+{
+    if (shadowSource == nullptr) return;
+    rlActiveTextureSlot(ShadowTextureUnit);
+    rlEnableTexture(shadowSource->ShadowMaps[SunLightIndex].depth.id);
+    rlActiveTextureSlot(0);
+}
+
+void DeferredRenderPass::UnbindShadowMap()
+{
+    if (shadowSource == nullptr) return;
+    rlActiveTextureSlot(ShadowTextureUnit);
+    rlDisableTexture();
+    rlActiveTextureSlot(0);
 }
 
 void DeferredRenderPass::DrawLightMarkers()

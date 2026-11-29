@@ -2,11 +2,20 @@
 
 #include "Knight.h"
 
+class LitDepthRenderPass;
+
 class DeferredRenderPass : public SceneRenderPass
 {
 public:
-    enum Mode { Position, Normal, Albedo, Shaded, Forward };
+    // Values match displayMode in def_lighting.fs.
+    enum Mode { Position, Normal, Albedo, Shaded, Forward, ShadowOnly };
     static constexpr int LightCount = 100;
+    static constexpr int SunLightIndex = 0;   // Scene light that casts the PCF shadow
+    static constexpr int ShadowTextureUnit = 4;
+
+    // The depth pass renders the shadow map of Scene::Lights[SunLightIndex] each frame.
+    void SetShadowSource(LitDepthRenderPass* depthPass) { shadowSource = depthPass; }
+    bool IsPaused() const { return paused; }
 
     bool Create(Scene* scene) override;
     bool Create(Scene* scene, int width, int height);
@@ -37,10 +46,14 @@ private:
     void ReleaseGBuffer();
     void DrawLightingPass();
     void UploadLights(Shader shader);
+    void UploadSun(Shader shader);
+    void BindShadowMap();
+    void UnbindShadowMap();
     void DrawLightMarkers();
     void DrawGeometry();
 
     GBuffer gBuffer;
+    LitDepthRenderPass* shadowSource = nullptr;
     Shader geometryShader = { 0 };
     Shader lightingShader = { 0 };
     Shader forwardShader = {};
