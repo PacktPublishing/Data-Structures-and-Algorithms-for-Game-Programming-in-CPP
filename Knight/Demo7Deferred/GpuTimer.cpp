@@ -3,7 +3,10 @@
 #include "raylib.h"
 #include "rlgl.h"
 
-#if !defined(PLATFORM_WEB) && !defined(PLATFORM_ANDROID)
+#if defined(PLATFORM_ANDROID)
+#include <GLES3/gl3.h>
+static void WaitForGpu() { glFinish(); }
+#elif !defined(PLATFORM_WEB)
 // raylib already loads OpenGL through GLAD; this only declares its function pointers.
 #include "external/glad.h"
 static void WaitForGpu() { glFinish(); }

@@ -128,15 +128,21 @@ void Demo7Deferred::Start()
     shadowPass->Create(_Scene);
     UpdateShadowVolume();
 
-#if !defined(PLATFORM_WEB) && !defined(PLATFORM_ANDROID)
     // Depth textures only fill the red channel; copy it to RGB so the thumbnail reads as grayscale.
-    depthViewShader = LoadShaderFromMemory(nullptr,
-        "#version 330\n"
-        "in vec2 fragTexCoord;\n"
-        "uniform sampler2D texture0;\n"
-        "out vec4 finalColor;\n"
-        "void main() { finalColor = vec4(vec3(texture(texture0, fragTexCoord).r), 1.0); }\n");
-#endif
+    // It pairs with raylib's default vertex shader, which is GLSL 330 on desktop and GLSL ES 100
+    // on Android (see RL_DEFAULT_SHADER_GLSL100), so the fragment shader must match that version.
+    const bool gles = rlGetVersion() == RL_OPENGL_ES_20 || rlGetVersion() == RL_OPENGL_ES_30;
+    depthViewShader = LoadShaderFromMemory(nullptr, gles
+        ? "#version 100\n"
+          "precision mediump float;\n"
+          "varying vec2 fragTexCoord;\n"
+          "uniform sampler2D texture0;\n"
+          "void main() { gl_FragColor = vec4(vec3(texture2D(texture0, fragTexCoord).r), 1.0); }\n"
+        : "#version 330\n"
+          "in vec2 fragTexCoord;\n"
+          "uniform sampler2D texture0;\n"
+          "out vec4 finalColor;\n"
+          "void main() { finalColor = vec4(vec3(texture(texture0, fragTexCoord).r), 1.0); }\n");
 
     deferredPass = new DeferredRenderPass();
     deferredPass->SetShadowSource(shadowPass);
@@ -239,6 +245,11 @@ void Demo7Deferred::DrawFrame()
 
 void Demo7Deferred::DrawGUI()
 {
+    if (Input.Profile() == InputProfile::Touch)
+    {
+        DrawTouchGUI();
+        return;
+    }
     DrawText("G-buffer: [1] position  [2] normal  [3] albedo", 10, 48, 24, RAYWHITE);
     DrawText(TextFormat("%d moving point lights  |  [4] deferred  [5] forward  [Space] pause motion",
         DeferredRenderPass::LightCount), 10, 78, 24, RAYWHITE);
@@ -252,30 +263,13 @@ void Demo7Deferred::DrawGUI()
     DrawText(TextFormat("[-]/[=] sun intensity: %d%%  |  %d objects", (int)roundf(sunIntensity*100.0f),
         objectCount), 10, 288, 24, RAYWHITE);
 
-    if (shadowPass != nullptr)
-    {
-        // Render textures are stored bottom-up, so flip the source rectangle.
-        const Texture2D& shadowMap = shadowPass->ShadowMaps[DeferredRenderPass::SunLightIndex].depth;
-        const float size = 256.0f;
-        const Rectangle source = { 0.0f, 0.0f, (float)shadowMap.width, -(float)shadowMap.height };
-        const Rectangle target = { SCREEN_WIDTH - size - 16.0f, SCREEN_HEIGHT - size - 56.0f, size, size };
-        if (depthViewShader.id != 0) BeginShaderMode(depthViewShader);
-        DrawTexturePro(shadowMap, source, target, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
-        if (depthViewShader.id != 0) EndShaderMode();
-        DrawRectangleLinesEx(target, 2.0f, GRAY);
-        DrawText("Sun shadow map", (int)target.x, (int)target.y - 26, 20, RAYWHITE);
-    }
+    const float size = 256.0f;
+    DrawShadowMapThumbnail(Rectangle{ SCREEN_WIDTH - size - 16.0f, SCREEN_HEIGHT - size - 56.0f, size, size });
     DrawText(deferredPass != nullptr ? deferredPass->ModeName() : "", 10, SCREEN_HEIGHT - 42, 26, LIME);
 
-    // GPU time per pass (timer queries), independent of CPU-side cost such as skinning.
-    const auto ms = [&](GpuTimer::Phase phase) { return gpuTimer.Milliseconds(phase); };
-    const char* gpuLine = gpuTimer.IsActive(GpuTimer::Forward)
-        ? TextFormat("[T] pass ms:  shadow %.2f  +  forward %.2f  =  %.2f ms",
-            ms(GpuTimer::Shadow), ms(GpuTimer::Forward), ms(GpuTimer::Shadow) + ms(GpuTimer::Forward))
-        : TextFormat("[T] pass ms:  shadow %.2f  +  G-buffer %.2f  +  lighting %.2f  =  %.2f ms",
-            ms(GpuTimer::Shadow), ms(GpuTimer::Geometry), ms(GpuTimer::Lighting),
-            ms(GpuTimer::Shadow) + ms(GpuTimer::Geometry) + ms(GpuTimer::Lighting));
-    if (!gpuTimer.IsEnabled()) gpuLine = "[T] pass profiling: OFF (frame rate unaffected)";
+    const char* gpuLine = gpuTimer.IsEnabled()
+        ? TextFormat("[T] %s", PassTimesText())
+        : "[T] pass profiling: OFF (frame rate unaffected)";
     DrawText(gpuLine, 10, 228, 24, YELLOW);
     if (deferredPass != nullptr)
     {
@@ -287,6 +281,48 @@ void Demo7Deferred::DrawGUI()
             10, 258, 24, YELLOW);
     }
     gpuTimer.EndFrame();
+}
+
+// Touch screens offer only the 1-5 view buttons and camera movement, so the HUD leaves out
+// the keyboard-only controls and keeps the numbers.
+void Demo7Deferred::DrawTouchGUI()
+{
+    DrawText(TextFormat("%d moving point lights  |  %d objects  |  %.2f ms/frame",
+        DeferredRenderPass::LightCount, objectCount, GetFrameTime()*1000.0f), 10, 48, 24, RAYWHITE);
+    DrawText("Left pad moves  |  drag turns  |  pinch zooms", 10, 78, 24, RAYWHITE);
+    DrawText(PassTimesText(), 10, 108, 24, YELLOW);
+    if (deferredPass != nullptr && deferredPass->IsLightCulling() && !gpuTimer.IsActive(GpuTimer::Forward))
+        DrawText(TextFormat("Tiled light culling: %.1f lights per %dpx tile",
+            deferredPass->AverageLightsPerTile(), DeferredRenderPass::TileSize), 10, 138, 24, YELLOW);
+    // The bottom-right corner holds buttons, so the thumbnail sits under the text.
+    DrawShadowMapThumbnail(Rectangle{ 10.0f, 200.0f, 192.0f, 192.0f });
+    DrawText(deferredPass != nullptr ? deferredPass->ModeName() : "", 10, SCREEN_HEIGHT - 42, 26, LIME);
+    gpuTimer.EndFrame();
+}
+
+// GPU time per pass, measured by GpuTimer (glFinish around each pass).
+const char* Demo7Deferred::PassTimesText() const
+{
+    const auto ms = [&](GpuTimer::Phase phase) { return gpuTimer.Milliseconds(phase); };
+    return gpuTimer.IsActive(GpuTimer::Forward)
+        ? TextFormat("pass ms:  shadow %.2f  +  forward %.2f  =  %.2f ms",
+            ms(GpuTimer::Shadow), ms(GpuTimer::Forward), ms(GpuTimer::Shadow) + ms(GpuTimer::Forward))
+        : TextFormat("pass ms:  shadow %.2f  +  G-buffer %.2f  +  lighting %.2f  =  %.2f ms",
+            ms(GpuTimer::Shadow), ms(GpuTimer::Geometry), ms(GpuTimer::Lighting),
+            ms(GpuTimer::Shadow) + ms(GpuTimer::Geometry) + ms(GpuTimer::Lighting));
+}
+
+void Demo7Deferred::DrawShadowMapThumbnail(Rectangle target)
+{
+    if (shadowPass == nullptr) return;
+    // Render textures are stored bottom-up, so flip the source rectangle.
+    const Texture2D& shadowMap = shadowPass->ShadowMaps[DeferredRenderPass::SunLightIndex].depth;
+    const Rectangle source = { 0.0f, 0.0f, (float)shadowMap.width, -(float)shadowMap.height };
+    if (depthViewShader.id != 0) BeginShaderMode(depthViewShader);
+    DrawTexturePro(shadowMap, source, target, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+    if (depthViewShader.id != 0) EndShaderMode();
+    DrawRectangleLinesEx(target, 2.0f, GRAY);
+    DrawText("Sun shadow map", (int)target.x, (int)target.y - 26, 20, RAYWHITE);
 }
 
 void Demo7Deferred::OnConfigKnightApp()
@@ -329,11 +365,14 @@ void Demo7Deferred::OnDisplayChange(const DisplayInfo& previous)
 
 void Demo7Deferred::OnConfigureInput()
 {
+    // Touch screens get only the main views (keys 1-5) and camera movement; every other key
+    // control stays keyboard-only. These buttons are not shown on the keyboard/mouse profile.
     Input.AddKeyButton(KEY_ONE, "POS", TouchButtonAnchor::TopRight);
     Input.AddKeyButton(KEY_TWO, "NRM", TouchButtonAnchor::TopRight);
     Input.AddKeyButton(KEY_THREE, "ALB", TouchButtonAnchor::TopRight);
-    Input.AddKeyButton(KEY_FOUR, "DEFERRED", TouchButtonAnchor::TopRight);
-    Input.AddKeyButton(KEY_SIX, "SHADOW", TouchButtonAnchor::TopRight);
-    Input.AddKeyButton(KEY_N, "NMAP", TouchButtonAnchor::TopRight);
-    Input.AddKeyButton(KEY_C, "CULL", TouchButtonAnchor::TopRight);
+    Input.AddKeyButton(KEY_FOUR, "DEFERRED", TouchButtonAnchor::BottomRight);
+    Input.AddKeyButton(KEY_FIVE, "FORWARD", TouchButtonAnchor::BottomRight);
+    // FlyThroughCamera moves with the arrow keys; on touch the left pad drives them.
+    // Turning (drag in open space) and zoom (pinch) already come through Knight's input.
+    Input.AddKeyPad(TouchPad::Left, "Fly", KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT);
 }

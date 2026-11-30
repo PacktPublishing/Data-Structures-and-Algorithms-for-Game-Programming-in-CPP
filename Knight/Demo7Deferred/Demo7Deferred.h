@@ -29,6 +29,9 @@ private:
     static constexpr float ObjectCellSize = 11.0f; // One object per cell of this size (jittered grid)
 
     void UpdateShadowVolume();
+    void DrawTouchGUI();
+    const char* PassTimesText() const;
+    void DrawShadowMapThumbnail(Rectangle target);
 
     FlyThroughCamera* pMainCamera = nullptr;
     Vector3 sunDirection = {};                     // Direction sunlight travels (normalized)

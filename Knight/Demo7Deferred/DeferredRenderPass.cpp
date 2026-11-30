@@ -12,31 +12,48 @@ bool DeferredRenderPass::Create(Scene* scene)
     return Create(scene, Display::Width(), Display::Height());
 }
 
+// Reads one of the glsl330 shaders. Desktop OpenGL 3.3 compiles it as written. OpenGL ES 3.0
+// (Android) accepts the same code once the header asks for GLSL ES 3.00 at full precision:
+// highp floats are needed to rebuild positions from depth and to read the 24-bit light masks
+// exactly, and GLSL ES fragment shaders default samplers to lowp.
+static std::string LoadShaderSource(const std::string& path)
+{
+    char* text = LoadFileText(path.c_str());
+    if (text == nullptr) return {};
+    std::string source(text);
+    UnloadFileText(text);
+    if (rlGetVersion() == RL_OPENGL_ES_30)
+        source.replace(0, source.find('\n'),
+            "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;");
+    return source;
+}
+
 bool DeferredRenderPass::Create(Scene* scene, int width, int height)
 {
     pScene = scene;
-#if defined(PLATFORM_WEB) || defined(PLATFORM_ANDROID)
-    TraceLog(LOG_ERROR, "DEFERRED: This sample requires OpenGL 3.3 multiple render targets");
-    return false;
-#else
-    const std::string shaderPath = Knight::Instance->Config.ResourcesBasePath + KNIGHT_SHADER_DIRECTORY;
-    geometryShader = LoadShader((shaderPath + "def_geometry.vs").c_str(), (shaderPath + "def_geometry.fs").c_str());
+    // Multiple render targets, texelFetch and integer bit operations need GL 3.3 or GLES 3.0.
+    const int glVersion = rlGetVersion();
+    if (glVersion != RL_OPENGL_33 && glVersion != RL_OPENGL_43 && glVersion != RL_OPENGL_ES_30)
+    {
+        TraceLog(LOG_ERROR, "DEFERRED: This sample requires OpenGL 3.3 or OpenGL ES 3.0");
+        return false;
+    }
+    // Every platform uses the glsl330 sources (LoadShaderSource adapts them to GLSL ES).
+    const std::string shaderPath = Knight::Instance->Config.ResourcesBasePath + "shaders/glsl330/";
+    const std::string geometryVertexSource = LoadShaderSource(shaderPath + "def_geometry.vs");
+    const std::string geometryFragmentSource = LoadShaderSource(shaderPath + "def_geometry.fs");
+    const std::string quadVertexSource = LoadShaderSource(shaderPath + "def_lighting.vs");
     // def_lighting.fs builds both the deferred lighting pass and the forward comparison pass;
     // the point light count comes from LightCount so C++ and GLSL can never disagree.
-    char* source = LoadFileText((shaderPath + "def_lighting.fs").c_str());
-    if (source == nullptr) return false;
-    std::string lightingSource(source);
-    UnloadFileText(source);
+    std::string lightingSource = LoadShaderSource(shaderPath + "def_lighting.fs");
+    if (geometryVertexSource.empty() || geometryFragmentSource.empty() || quadVertexSource.empty() ||
+        lightingSource.empty()) return false;
     lightingSource.insert(lightingSource.find('\n') + 1, TextFormat("#define LIGHT_COUNT %d\n", LightCount));
     std::string forwardSource = lightingSource;
     forwardSource.insert(forwardSource.find('\n') + 1, "#define FORWARD_PASS\n");
-    char* quadVertexSource = LoadFileText((shaderPath + "def_lighting.vs").c_str());
-    char* vertexSource = LoadFileText((shaderPath + "def_geometry.vs").c_str());
-    if (quadVertexSource == nullptr || vertexSource == nullptr) return false;
-    lightingShader = LoadShaderFromMemory(quadVertexSource, lightingSource.c_str());
-    forwardShader = LoadShaderFromMemory(vertexSource, forwardSource.c_str());
-    UnloadFileText(quadVertexSource);
-    UnloadFileText(vertexSource);
+    geometryShader = LoadShaderFromMemory(geometryVertexSource.c_str(), geometryFragmentSource.c_str());
+    lightingShader = LoadShaderFromMemory(quadVertexSource.c_str(), lightingSource.c_str());
+    forwardShader = LoadShaderFromMemory(geometryVertexSource.c_str(), forwardSource.c_str());
     const auto valid = [](Shader shader) { return shader.id != 0 && shader.id != rlGetShaderIdDefault(); };
     if (!valid(geometryShader) || !valid(lightingShader) || !valid(forwardShader)) return false;
 
@@ -86,7 +103,6 @@ bool DeferredRenderPass::Create(Scene* scene, int width, int height)
     UnloadImage(marker);
     SetTextureFilter(markerTexture, TEXTURE_FILTER_BILINEAR);
     return CreateGBuffer(width, height);
-#endif
 }
 
 void DeferredRenderPass::Release()

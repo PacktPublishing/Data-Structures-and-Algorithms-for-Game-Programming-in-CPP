@@ -5011,7 +5011,7 @@ static void rlLoadShaderDefault(void)
     "out vec4 fragColor;                \n"
 #endif
 
-#if defined(GRAPHICS_API_OPENGL_ES3)
+#if defined(GRAPHICS_API_OPENGL_ES3) && !defined(RL_DEFAULT_SHADER_GLSL100) // Knight: GLSL100 keeps defaults linkable with #version 100 shaders
     "#version 300 es                    \n"
     "precision highp float;             \n"     // Precision highp is mandatory in vertex shaders, mediump may run as fp16 and misplace vertices
     "in vec3 vertexPosition;            \n"
@@ -5064,7 +5064,7 @@ static void rlLoadShaderDefault(void)
     "}                                  \n";
 #endif
 
-#if defined(GRAPHICS_API_OPENGL_ES3)
+#if defined(GRAPHICS_API_OPENGL_ES3) && !defined(RL_DEFAULT_SHADER_GLSL100) // Knight: GLSL100 keeps defaults linkable with #version 100 shaders
     "#version 300 es                    \n"
     "#ifdef GL_FRAGMENT_PRECISION_HIGH  \n"
     "precision highp float;             \n"

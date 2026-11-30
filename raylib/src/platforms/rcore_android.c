@@ -965,7 +965,7 @@ static int InitGraphicsDevice(void)
     };
 
     const EGLint contextAttribs[] = {
-        EGL_CONTEXT_CLIENT_VERSION, 2,
+        EGL_CONTEXT_CLIENT_VERSION, (rlGetVersion() == RL_OPENGL_ES_30)? 3 : 2, // Knight: match the GLES version raylib was built for
         EGL_NONE
     };
 

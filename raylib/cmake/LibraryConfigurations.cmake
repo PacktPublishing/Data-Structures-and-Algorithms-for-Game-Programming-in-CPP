@@ -115,7 +115,12 @@ elseif (${PLATFORM} STREQUAL "Web")
 
 elseif (${PLATFORM} STREQUAL "Android")
     set(PLATFORM_CPP "PLATFORM_ANDROID")
-    set(GRAPHICS "GRAPHICS_API_OPENGL_ES2")
+    # Knight: OpenGL ES 3.0 is the Android baseline (MRT, texelFetch, integer ops in shaders).
+    # #version 100 shaders still run on an ES 3.0 context. Pass -DOPENGL_VERSION="ES 2.0" to go back.
+    set(GRAPHICS "GRAPHICS_API_OPENGL_ES3")
+    # Knight: keep raylib's built-in default shaders at #version 100. GLES cannot link a #version 100
+    # stage with a #version 300 es one, and Knight's gles200 shaders often load with one stage left default.
+    add_definitions(-DRL_DEFAULT_SHADER_GLSL100)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     list(APPEND raylib_sources ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
     include_directories(${ANDROID_NDK}/sources/android/native_app_glue)
@@ -130,7 +135,7 @@ elseif (${PLATFORM} STREQUAL "Android")
     set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,--exclude-libs,libatomic.a -Wl,--build-id -Wl,-z,noexecstack -Wl,-z,relro -Wl,-z,now -Wl,--warn-shared-textrel -Wl,--fatal-warnings -u ANativeActivity_onCreate -Wl,-undefined,dynamic_lookup")
 
     find_library(OPENGL_LIBRARY OpenGL)
-    set(LIBS_PRIVATE log android EGL GLESv2 OpenSLES atomic c)
+    set(LIBS_PRIVATE log android EGL GLESv3 OpenSLES atomic c)
     set(LIBS_PUBLIC m)
 
 elseif ("${PLATFORM}" STREQUAL "DRM")
