@@ -3,6 +3,7 @@
 
 #include "rlgl.h"
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 
@@ -20,37 +21,52 @@ bool DeferredRenderPass::Create(Scene* scene, int width, int height)
 #else
     const std::string shaderPath = Knight::Instance->Config.ResourcesBasePath + KNIGHT_SHADER_DIRECTORY;
     geometryShader = LoadShader((shaderPath + "def_geometry.vs").c_str(), (shaderPath + "def_geometry.fs").c_str());
-    lightingShader = LoadShader((shaderPath + "def_lighting.vs").c_str(), (shaderPath + "def_lighting.fs").c_str());
+    // def_lighting.fs builds both the deferred lighting pass and the forward comparison pass;
+    // the point light count comes from LightCount so C++ and GLSL can never disagree.
     char* source = LoadFileText((shaderPath + "def_lighting.fs").c_str());
     if (source == nullptr) return false;
-    std::string forwardSource(source);
+    std::string lightingSource(source);
     UnloadFileText(source);
+    lightingSource.insert(lightingSource.find('\n') + 1, TextFormat("#define LIGHT_COUNT %d\n", LightCount));
+    std::string forwardSource = lightingSource;
     forwardSource.insert(forwardSource.find('\n') + 1, "#define FORWARD_PASS\n");
+    char* quadVertexSource = LoadFileText((shaderPath + "def_lighting.vs").c_str());
     char* vertexSource = LoadFileText((shaderPath + "def_geometry.vs").c_str());
-    if (vertexSource == nullptr) return false;
+    if (quadVertexSource == nullptr || vertexSource == nullptr) return false;
+    lightingShader = LoadShaderFromMemory(quadVertexSource, lightingSource.c_str());
     forwardShader = LoadShaderFromMemory(vertexSource, forwardSource.c_str());
+    UnloadFileText(quadVertexSource);
     UnloadFileText(vertexSource);
     const auto valid = [](Shader shader) { return shader.id != 0 && shader.id != rlGetShaderIdDefault(); };
     if (!valid(geometryShader) || !valid(lightingShader) || !valid(forwardShader)) return false;
 
     lightingShader.locs[SHADER_LOC_VECTOR_VIEW] = GetShaderLocation(lightingShader, "viewPosition");
     rlEnableShader(lightingShader.id);
-    SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "gPosition"), &positionTextureUnit, SHADER_UNIFORM_SAMPLER2D);
     SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "gNormal"), &normalTextureUnit, SHADER_UNIFORM_SAMPLER2D);
     SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "gAlbedo"), &albedoTextureUnit, SHADER_UNIFORM_SAMPLER2D);
-    const int depthUnit = 3;
-    SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "gDepth"), &depthUnit, SHADER_UNIFORM_SAMPLER2D);
+    SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "gDepth"), &depthTextureUnit, SHADER_UNIFORM_SAMPLER2D);
+    SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "lightGrid"), &lightGridTextureUnit, SHADER_UNIFORM_SAMPLER2D);
     SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "shadowMap"), &ShadowTextureUnit, SHADER_UNIFORM_SAMPLER2D);
+    SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "tileSize"), &TileSize, SHADER_UNIFORM_INT);
     rlDisableShader();
     // The forward comparison path samples the same shadow map unit.
     SetShaderValue(forwardShader, GetShaderLocation(forwardShader, "shadowMap"), &ShadowTextureUnit, SHADER_UNIFORM_SAMPLER2D);
+    // Both paths fade point lights out at the same radius the culling uses.
+    SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "lightRadius"), &LightRadius, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(forwardShader, GetShaderLocation(forwardShader, "lightRadius"), &LightRadius, SHADER_UNIFORM_FLOAT);
 
     std::mt19937 random(7);
     std::uniform_real_distribution<float> phase(0.0f, 2.0f*PI);
     std::uniform_real_distribution<float> speed(0.25f, 0.85f);
     std::uniform_real_distribution<float> hue(0.0f, 360.0f);
+    // Lights start anywhere on the floor and travel across it in straight lines.
+    std::uniform_real_distribution<float> home(-LightAreaHalfExtent, LightAreaHalfExtent);
+    std::uniform_real_distribution<float> travelSpeed(LightMinSpeed, LightMaxSpeed);
     for (int i = 0; i < LightCount; ++i)
     {
+        homes[i] = { home(random), 1.45f, home(random) };
+        const float heading = phase(random);
+        velocities[i] = Vector2Scale(Vector2{ cosf(heading), sinf(heading) }, travelSpeed(random));
         phases[i] = { phase(random), phase(random), phase(random) };
         speeds[i] = { speed(random), speed(random), speed(random) };
         const Color color = ColorFromHSV(hue(random), 0.85f, 1.0f);
@@ -98,6 +114,7 @@ void DeferredRenderPass::Render()
     if (gBuffer.framebufferId == 0 || pActiveCamera == nullptr) return;
     if (mode == Forward)
     {
+        if (gpuTimer != nullptr) gpuTimer->Begin(GpuTimer::Forward);
         ClearBackground(Color{ 13, 15, 20, 255 });
         UploadLights(forwardShader);
         UploadSun(forwardShader);
@@ -107,12 +124,18 @@ void DeferredRenderPass::Render()
         Hints.pOverrideShader = &geometryShader;
         UnbindShadowMap();
         DrawLightMarkers();
+        if (gpuTimer != nullptr) gpuTimer->End();
         return;
     }
 
+    // Inside BeginMode3D: remember the camera matrices the G-buffer is rendered with, so the
+    // lighting pass can turn depth back into world positions and project lights into tiles.
+    viewProj = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+
+    if (gpuTimer != nullptr) gpuTimer->Begin(GpuTimer::Geometry);
     rlDrawRenderBatchActive();
     rlEnableFramebuffer(gBuffer.framebufferId);
-    rlActiveDrawBuffers(3);
+    rlActiveDrawBuffers(2);
     rlClearColor(0, 0, 0, 0);
     rlClearScreenBuffers();
     rlDisableColorBlend();
@@ -122,10 +145,13 @@ void DeferredRenderPass::Render()
     rlDisableShader();
     rlEnableColorBlend();
     rlDisableFramebuffer();
+    if (gpuTimer != nullptr) gpuTimer->End();
 
+    if (gpuTimer != nullptr) gpuTimer->Begin(GpuTimer::Lighting);
     rlClearScreenBuffers();
     DrawLightingPass();
     if (mode == Shaded) DrawLightMarkers();
+    if (gpuTimer != nullptr) gpuTimer->End();
 }
 
 void DeferredRenderPass::EndScene()
@@ -169,6 +195,7 @@ const char* DeferredRenderPass::ModeName() const
     case Albedo: return "ALBEDO BUFFER";
     case Forward: return "FORWARD LIGHTING";
     case ShadowOnly: return "SUN SHADOW (PCF) VISIBILITY";
+    case LightHeatmap: return TextFormat("POINT LIGHTS EVALUATED PER PIXEL (blue 0 .. red %d)", LightCount);
     default: return "DEFERRED LIGHTING";
     }
 }
@@ -182,16 +209,14 @@ bool DeferredRenderPass::CreateGBuffer(int width, int height)
     if (gBuffer.framebufferId == 0) return false;
 
     rlEnableFramebuffer(gBuffer.framebufferId);
-    // RGBA float formats are color-renderable on every desktop GL 3.3+/macOS driver (RGB float is not guaranteed).
-    // Positions use 32-bit floats: half floats lose ~4 mm at 8 units, which shows up as shadow acne.
-    gBuffer.positionTextureId = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
-    gBuffer.normalTextureId = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1);
+    // 12 bytes per pixel: packed normal (RGBA8, see PackNormal in def_geometry.fs), albedo and depth.
+    // No position target: the lighting pass rebuilds world positions from the depth texture.
+    gBuffer.normalTextureId = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
     gBuffer.albedoTextureId = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
     gBuffer.depthTextureId = rlLoadTextureDepth(width, height, false);
-    rlActiveDrawBuffers(3);
-    rlFramebufferAttach(gBuffer.framebufferId, gBuffer.positionTextureId, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-    rlFramebufferAttach(gBuffer.framebufferId, gBuffer.normalTextureId, RL_ATTACHMENT_COLOR_CHANNEL1, RL_ATTACHMENT_TEXTURE2D, 0);
-    rlFramebufferAttach(gBuffer.framebufferId, gBuffer.albedoTextureId, RL_ATTACHMENT_COLOR_CHANNEL2, RL_ATTACHMENT_TEXTURE2D, 0);
+    rlActiveDrawBuffers(2);
+    rlFramebufferAttach(gBuffer.framebufferId, gBuffer.normalTextureId, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+    rlFramebufferAttach(gBuffer.framebufferId, gBuffer.albedoTextureId, RL_ATTACHMENT_COLOR_CHANNEL1, RL_ATTACHMENT_TEXTURE2D, 0);
     rlFramebufferAttach(gBuffer.framebufferId, gBuffer.depthTextureId, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
 
     const bool complete = rlFramebufferComplete(gBuffer.framebufferId);
@@ -199,25 +224,137 @@ bool DeferredRenderPass::CreateGBuffer(int width, int height)
     {
         TraceLog(LOG_ERROR, "DEFERRED: G-buffer framebuffer is incomplete");
         ReleaseGBuffer();
+        return false;
     }
-    return complete;
+
+    // Light grid: a light bitmask per screen tile, rebuilt every frame.
+    tilesX = (width + TileSize - 1)/TileSize;
+    tilesY = (height + TileSize - 1)/TileSize;
+    lightBits.assign((size_t)tilesX*tilesY*LightMaskChannels, 0u);
+    lightGrid.assign((size_t)tilesX*LightMaskTexelsPerTile*tilesY*4, 0.0f);
+    Image gridImage = { lightGrid.data(), tilesX*LightMaskTexelsPerTile, tilesY, 1, PIXELFORMAT_UNCOMPRESSED_R32G32B32A32 };
+    lightGridTexture = LoadTextureFromImage(gridImage);  // Copies the data; the vector stays ours
+    SetTextureFilter(lightGridTexture, TEXTURE_FILTER_POINT);
+    return lightGridTexture.id != 0;
 }
 
 void DeferredRenderPass::ReleaseGBuffer()
 {
+    // rlUnloadFramebuffer also deletes the attached depth texture.
     if (gBuffer.framebufferId != 0) rlUnloadFramebuffer(gBuffer.framebufferId);
-    if (gBuffer.positionTextureId != 0) rlUnloadTexture(gBuffer.positionTextureId);
     if (gBuffer.normalTextureId != 0) rlUnloadTexture(gBuffer.normalTextureId);
     if (gBuffer.albedoTextureId != 0) rlUnloadTexture(gBuffer.albedoTextureId);
     gBuffer = {};
+    if (lightGridTexture.id != 0) UnloadTexture(lightGridTexture);
+    lightGridTexture = {};
+}
+
+// CPU side of tiled light culling. Each point light's bounding box (center +/- radius)
+// is projected to the screen; the light is added to every tile its screen rectangle
+// touches. This is conservative: a tile may get a light whose sphere is in front of or
+// behind the surfaces it shows, and the shader's distance test then skips it cheaply.
+void DeferredRenderPass::BuildLightGrid()
+{
+    const int tileCount = tilesX*tilesY;
+    if (tileCount == 0) return;
+    std::fill(lightBits.begin(), lightBits.end(), 0u);
+
+    const Matrix& m = viewProj;
+    const float width = (float)gBuffer.width;
+    const float height = (float)gBuffer.height;
+    long long totalEntries = 0;
+
+    // View frustum planes (left, right, bottom, top, near) from the view-projection rows
+    // (Gribb-Hartmann). raylib matrices are column-major: row r is (m[r], m[r+4], m[r+8], m[r+12]).
+    const Vector4 rows[4] = {
+        { m.m0, m.m4, m.m8, m.m12 }, { m.m1, m.m5, m.m9, m.m13 },
+        { m.m2, m.m6, m.m10, m.m14 }, { m.m3, m.m7, m.m11, m.m15 }
+    };
+    Vector4 planes[5] = {
+        Vector4Add(rows[3], rows[0]), Vector4Subtract(rows[3], rows[0]),
+        Vector4Add(rows[3], rows[1]), Vector4Subtract(rows[3], rows[1]),
+        Vector4Add(rows[3], rows[2])
+    };
+    for (Vector4& plane : planes)
+        plane = Vector4Scale(plane, 1.0f/Vector3Length(Vector3{ plane.x, plane.y, plane.z }));
+
+    for (int i = 0; i < LightCount; ++i)
+    {
+        // Skip lights whose sphere is fully outside the view frustum.
+        bool visible = true;
+        for (const Vector4& plane : planes)
+        {
+            const float distance = plane.x*positions[i].x + plane.y*positions[i].y + plane.z*positions[i].z + plane.w;
+            if (distance < -LightRadius) { visible = false; break; }
+        }
+        if (!visible) continue;
+
+        float minX = 1.0f, minY = 1.0f, maxX = -1.0f, maxY = -1.0f;
+        int cornersBehind = 0;
+        for (int corner = 0; corner < 8; ++corner)
+        {
+            const Vector3 p = {
+                positions[i].x + ((corner & 1) ? LightRadius : -LightRadius),
+                positions[i].y + ((corner & 2) ? LightRadius : -LightRadius),
+                positions[i].z + ((corner & 4) ? LightRadius : -LightRadius)
+            };
+            // Clip space (raylib matrices are column-major: m0, m4, m8, m12 is the first row)
+            const float x = m.m0*p.x + m.m4*p.y + m.m8*p.z + m.m12;
+            const float y = m.m1*p.x + m.m5*p.y + m.m9*p.z + m.m13;
+            const float w = m.m3*p.x + m.m7*p.y + m.m11*p.z + m.m15;
+            if (w <= 0.001f) { ++cornersBehind; continue; }
+            minX = fminf(minX, x/w); maxX = fmaxf(maxX, x/w);
+            minY = fminf(minY, y/w); maxY = fmaxf(maxY, y/w);
+        }
+        // A visible light whose box reaches behind the camera is right next to it: its
+        // projection is unbounded, so conservatively cover the whole screen.
+        if (cornersBehind > 0) { minX = minY = -1.0f; maxX = maxY = 1.0f; }
+        if (maxX < -1.0f || minX > 1.0f || maxY < -1.0f || minY > 1.0f) continue;  // Off screen
+
+        // NDC to tiles. Rows count from the bottom, matching the lighting pass texture coordinates.
+        const int tx0 = std::clamp((int)((Clamp(minX, -1.0f, 1.0f)*0.5f + 0.5f)*width)/TileSize, 0, tilesX - 1);
+        const int tx1 = std::clamp((int)((Clamp(maxX, -1.0f, 1.0f)*0.5f + 0.5f)*width)/TileSize, 0, tilesX - 1);
+        const int ty0 = std::clamp((int)((Clamp(minY, -1.0f, 1.0f)*0.5f + 0.5f)*height)/TileSize, 0, tilesY - 1);
+        const int ty1 = std::clamp((int)((Clamp(maxY, -1.0f, 1.0f)*0.5f + 0.5f)*height)/TileSize, 0, tilesY - 1);
+        const int word = i/LightBitsPerChannel;
+        const unsigned int bit = 1u << (i % LightBitsPerChannel);
+        for (int ty = ty0; ty <= ty1; ++ty)
+            for (int tx = tx0; tx <= tx1; ++tx)
+                lightBits[(size_t)(ty*tilesX + tx)*LightMaskChannels + word] |= bit;
+        totalEntries += (long long)(tx1 - tx0 + 1)*(ty1 - ty0 + 1);
+    }
+    averageLightsPerTile = (float)totalEntries/(float)tileCount;
+
+    // Each 24-bit word goes into one float channel as an exact integer value.
+    const int texelsPerRow = tilesX*LightMaskTexelsPerTile;
+    for (int ty = 0; ty < tilesY; ++ty)
+        for (int tx = 0; tx < tilesX; ++tx)
+            for (int word = 0; word < LightMaskChannels; ++word)
+            {
+                const size_t texel = (size_t)ty*texelsPerRow + (size_t)tx*LightMaskTexelsPerTile + word/4;
+                lightGrid[texel*4 + word % 4] = (float)lightBits[(size_t)(ty*tilesX + tx)*LightMaskChannels + word];
+            }
+    UpdateTexture(lightGridTexture, lightGrid.data());
 }
 
 void DeferredRenderPass::DrawLightingPass()
 {
-    if (mode == Shaded) UploadLights(lightingShader);
+    const bool pointLights = mode == Shaded || mode == LightHeatmap;
+    if (pointLights)
+    {
+        UploadLights(lightingShader);
+        if (lightCulling) BuildLightGrid();
+    }
     if (mode == Shaded || mode == ShadowOnly) UploadSun(lightingShader);
     const int view = mode;
     SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "displayMode"), &view, SHADER_UNIFORM_INT);
+
+    // Depth -> world position, and which light-grid row each pixel reads.
+    SetShaderValueMatrix(lightingShader, GetShaderLocation(lightingShader, "invViewProj"), MatrixInvert(viewProj));
+    const Vector2 gBufferSize = { (float)gBuffer.width, (float)gBuffer.height };
+    SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "gBufferSize"), &gBufferSize, SHADER_UNIFORM_VEC2);
+    const int useLightGrid = lightCulling ? 1 : 0;
+    SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "useLightGrid"), &useLightGrid, SHADER_UNIFORM_INT);
 
     const int writeDepth = mode == Shaded && showMarkers;
     SetShaderValue(lightingShader, GetShaderLocation(lightingShader, "writeDepth"), &writeDepth, SHADER_UNIFORM_INT);
@@ -228,36 +365,51 @@ void DeferredRenderPass::DrawLightingPass()
     }
     rlDisableColorBlend();
     rlEnableShader(lightingShader.id);
-    rlActiveTextureSlot(positionTextureUnit);
-    rlEnableTexture(gBuffer.positionTextureId);
     rlActiveTextureSlot(normalTextureUnit);
     rlEnableTexture(gBuffer.normalTextureId);
     rlActiveTextureSlot(albedoTextureUnit);
     rlEnableTexture(gBuffer.albedoTextureId);
-    rlActiveTextureSlot(3);
+    rlActiveTextureSlot(depthTextureUnit);
     rlEnableTexture(gBuffer.depthTextureId);
+    rlActiveTextureSlot(lightGridTextureUnit);
+    rlEnableTexture(lightGridTexture.id);
     BindShadowMap();
     rlLoadDrawQuad();
     UnbindShadowMap();
-    for (int unit = 3; unit >= 0; --unit)
+    for (int unit : { lightGridTextureUnit, depthTextureUnit, albedoTextureUnit, normalTextureUnit })
     {
         rlActiveTextureSlot(unit);
         rlDisableTexture();
     }
+    rlActiveTextureSlot(0);
     rlDisableShader();
     rlEnableColorBlend();
     rlEnableDepthMask();
     rlEnableDepthTest();
 }
 
+// Folds an unbounded coordinate back into [-limit, limit] as if it bounced off both ends,
+// so a light moving at constant speed travels back and forth across the floor.
+static float BounceInRange(float value, float limit)
+{
+    const float period = 4.0f*limit;
+    float t = fmodf(value + limit, period);
+    if (t < 0.0f) t += period;
+    return t < 2.0f*limit ? t - limit : 3.0f*limit - t;
+}
+
 void DeferredRenderPass::UploadLights(Shader shader)
 {
     for (int i = 0; i < LightCount; ++i)
     {
+        // Firefly flight: straight-line travel that bounces off the floor edges, a quick
+        // sideways flutter, and a bob up and down.
+        const float flutterX = LightFlutter*std::sin(phases[i].x + time*speeds[i].x*LightFlutterRate);
+        const float flutterZ = LightFlutter*std::sin(phases[i].z + time*speeds[i].z*LightFlutterRate);
         positions[i] = {
-            6.0f*std::sin(phases[i].x + time*speeds[i].x),
-            1.45f + 0.95f*std::sin(phases[i].y + time*speeds[i].y),
-            6.0f*std::sin(phases[i].z + time*speeds[i].z)
+            BounceInRange(homes[i].x + velocities[i].x*time, LightAreaHalfExtent) + flutterX,
+            homes[i].y + 0.95f*std::sin(phases[i].y + time*speeds[i].y*LightBobRate),
+            BounceInRange(homes[i].z + velocities[i].y*time, LightAreaHalfExtent) + flutterZ
         };
     }
     const Vector3 camera = pActiveCamera->GetPosition();

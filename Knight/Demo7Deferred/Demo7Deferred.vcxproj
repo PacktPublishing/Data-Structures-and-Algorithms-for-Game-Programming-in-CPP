@@ -138,6 +138,12 @@
   <ItemGroup>
     <ClCompile Include="Demo7Deferred.cpp" />
     <ClCompile Include="DeferredRenderPass.cpp" />
+    <ClCompile Include="GpuTimer.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="DeferredRenderPass.h" />
+    <ClInclude Include="Demo7Deferred.h" />
+    <ClInclude Include="GpuTimer.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

@@ -20,7 +20,7 @@ void Demo7Deferred::Start()
     SetTargetFPS(0);
 
     pMainCamera = _Scene->CreateSceneObject<FlyThroughCamera>("Main Camera");
-    pMainCamera->SetUp(Vector3{ 0.0f, 1.0f, 0.0f }, 12.0f, 45.0f, 25.0f, 60.0f, CAMERA_PERSPECTIVE);
+    pMainCamera->SetUp(Vector3{ 0.0f, 2.0f, 0.0f }, 24.0f, 45.0f, 25.0f, 60.0f, CAMERA_PERSPECTIVE);
 
     // Directional sun light. It casts the PCF shadow; the 100 point lights stay unshadowed fill lights.
     LightData& sun = _Scene->Lights[DeferredRenderPass::SunLightIndex];
@@ -28,7 +28,7 @@ void Demo7Deferred::Start()
     sun.type = 0;  // directional
     sun.position = Vector3{ 7.0f, 14.0f, 5.0f };
     sun.target = Vector3{ 0.0f, 0.0f, 0.0f };
-    sun.color = Color{ 255, 244, 225, 255 };
+    sun.color = ScaleColor(SunColor, sunIntensity);  // Dimmed so the moving point lights stand out
     sun.dirty = true;
 
     // Stone wall color + tangent-space normal map from Demo6NormalMap, shared by every model.
@@ -74,83 +74,47 @@ void Demo7Deferred::Start()
     SetTextureWrap(floorTexture, TEXTURE_WRAP_REPEAT);
 
     // Keep the geometry and camera identical when switching lighting paths.
-    // Four stone wells (well.obj from Demo6NormalMap) slowly turn so their shadows sweep the floor.
-    const Vector3 wellPositions[] = {
-        { -3.6f, -0.5f, -3.2f }, { 3.6f, -0.5f, -3.2f }, { -3.6f, -0.5f, 3.2f }, { 3.6f, -0.5f, 3.2f }
-    };
-    for (int i = 0; i < 4; ++i)
-    {
-        SceneActor* well = _Scene->CreateSceneObject<SceneActor>(TextFormat("Well %d", i + 1));
-        well->Position = wellPositions[i];
-        well->Scale = Vector3{ 0.35f, 0.35f, 0.35f };
-        well->Rotation.y = i*40.0f;
-        ModelComponent* wellModel = well->CreateAndAddComponent<ModelComponent>();
-        wellModel->Load3DModel((Config.ResourcesBasePath + "models/obj/well.obj").c_str());
-        applyStoneMaterial(wellModel);
-        spinners.push_back({ well, Vector3{ 0.0f, i % 2 == 0 ? 12.0f : -12.0f, 0.0f } });
-    }
-
-    // Animated Suzanne heads (suzanne.m3d from Demo6NormalMap) in the middle, also turning.
-    const Vector3 headPositions[] = { { -1.6f, 0.6f, 0.0f }, { 1.6f, 0.6f, 0.0f }, { 0.0f, 0.6f, -1.8f } };
-    for (int i = 0; i < 3; ++i)
-    {
-        SceneActor* head = _Scene->CreateSceneObject<SceneActor>(TextFormat("Suzanne %d", i + 1));
-        head->Position = headPositions[i];
-        head->Rotation.y = i*120.0f;
-        ModelComponent* headModel = head->CreateAndAddComponent<ModelComponent>();
-        headModel->Load3DModel((Config.ResourcesBasePath + "models/m3d/suzanne.m3d").c_str());
-        headModel->SetAnimation(10);
-        applyStoneMaterial(headModel);
-        spinners.push_back({ head, Vector3{ 0.0f, 20.0f, 0.0f } });
-    }
-
-    // Scatter more normal-mapped wells and heads across the large floor to explore with the camera.
-    // Rejection sampling keeps them apart and out of the original cluster in the middle.
+    // Normal-mapped wells (well.obj) and animated Suzanne heads (suzanne.m3d) from Demo6NormalMap,
+    // spread evenly but randomly: the floor is split into ObjectCellSize cells and each cell gets
+    // one object at a random spot inside it (a jittered grid), so there are no clumps or gaps.
     std::mt19937 random(7);
-    const float halfExtent = FloorSize*0.5f - 4.0f;
-    std::uniform_real_distribution<float> coordinate(-halfExtent, halfExtent);
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
-    std::vector<Vector2> placed = { { 0.0f, 0.0f } };
-    const auto findSpot = [&](Vector2& spot) {
-        for (int attempt = 0; attempt < 200; ++attempt)
-        {
-            spot = { coordinate(random), coordinate(random) };
-            bool clear = Vector2Length(spot) > 9.0f;
-            for (size_t i = 1; clear && i < placed.size(); ++i)
-                clear = Vector2Distance(spot, placed[i]) > 6.0f;
-            if (clear) { placed.push_back(spot); return true; }
-        }
-        return false;
-    };
-    const int extraWells = 26;
-    const int extraHeads = 14;
-    for (int i = 0; i < extraWells + extraHeads; ++i)
+    const int cellsPerSide = (int)(FloorSize/ObjectCellSize);
+    const float gridStart = -0.5f*cellsPerSide*ObjectCellSize;
+    const float margin = 0.3f*ObjectCellSize;   // Keeps neighbours in adjacent cells from touching
+    for (int cz = 0; cz < cellsPerSide; ++cz)
     {
-        Vector2 spot;
-        if (!findSpot(spot)) break;
-        const bool isWell = i < extraWells;
-        SceneActor* actor = _Scene->CreateSceneObject<SceneActor>(
-            TextFormat(isWell ? "Outer Well %d" : "Outer Suzanne %d", i + 1));
-        actor->Rotation.y = unit(random)*360.0f;
-        ModelComponent* model = actor->CreateAndAddComponent<ModelComponent>();
-        if (isWell)
+        for (int cx = 0; cx < cellsPerSide; ++cx)
         {
-            const float scale = 0.28f + 0.17f*unit(random);
+            const Vector2 spot = {
+                gridStart + cx*ObjectCellSize + margin + unit(random)*(ObjectCellSize - 2.0f*margin),
+                gridStart + cz*ObjectCellSize + margin + unit(random)*(ObjectCellSize - 2.0f*margin)
+            };
+            const bool isWell = unit(random) < 0.65f;
+            // 2.5x the earlier sizes: wells 0.7..1.1 (about 4-6 units tall), heads 2.0..3.5.
+            const float scale = isWell ? 0.7f + 0.4f*unit(random) : 2.0f + 1.5f*unit(random);
+            SceneActor* actor = _Scene->CreateSceneObject<SceneActor>(
+                TextFormat(isWell ? "Well %d" : "Suzanne %d", objectCount + 1));
             actor->Scale = Vector3{ scale, scale, scale };
-            actor->Position = Vector3{ spot.x, -0.5f, spot.y };
-            model->Load3DModel((Config.ResourcesBasePath + "models/obj/well.obj").c_str());
+            actor->Rotation.y = unit(random)*360.0f;
+            ModelComponent* model = actor->CreateAndAddComponent<ModelComponent>();
+            if (isWell)
+            {
+                actor->Position = Vector3{ spot.x, -0.5f, spot.y };
+                model->Load3DModel((Config.ResourcesBasePath + "models/obj/well.obj").c_str());
+            }
+            else
+            {
+                actor->Position = Vector3{ spot.x, -0.5f + 1.1f*scale, spot.y };  // Rest on the floor
+                model->Load3DModel((Config.ResourcesBasePath + "models/m3d/suzanne.m3d").c_str());
+                model->SetAnimation(10);
+            }
+            applyStoneMaterial(model);
+            ++objectCount;
+            // A third of them turn slowly so their shadows sweep the floor.
+            if (unit(random) < 0.33f)
+                spinners.push_back({ actor, Vector3{ 0.0f, (unit(random) - 0.5f)*30.0f, 0.0f } });
         }
-        else
-        {
-            const float scale = 0.8f + 0.6f*unit(random);
-            actor->Scale = Vector3{ scale, scale, scale };
-            actor->Position = Vector3{ spot.x, -0.5f + 1.1f*scale, spot.y };
-            model->Load3DModel((Config.ResourcesBasePath + "models/m3d/suzanne.m3d").c_str());
-            model->SetAnimation(10);
-        }
-        applyStoneMaterial(model);
-        if (i % 3 == 0)
-            spinners.push_back({ actor, Vector3{ 0.0f, (unit(random) - 0.5f)*40.0f, 0.0f } });
     }
 
     // Knight library shadow-map pass. Covering the whole 140x140 world with one 2048 map would
@@ -176,6 +140,7 @@ void Demo7Deferred::Start()
 
     deferredPass = new DeferredRenderPass();
     deferredPass->SetShadowSource(shadowPass);
+    deferredPass->SetGpuTimer(&gpuTimer);
     if (!deferredPass->Create(_Scene, Display::Width(), Display::Height()))
     {
         TraceLog(LOG_ERROR, "DEFERRED: Could not create the deferred render pass");
@@ -193,9 +158,16 @@ void Demo7Deferred::Update(float elapsedSeconds)
         if (IsKeyPressed(KEY_FOUR)) deferredPass->SetMode(DeferredRenderPass::Shaded);
         if (IsKeyPressed(KEY_FIVE)) deferredPass->SetMode(DeferredRenderPass::Forward);
         if (IsKeyPressed(KEY_SIX)) deferredPass->SetMode(DeferredRenderPass::ShadowOnly);
+        if (IsKeyPressed(KEY_SEVEN)) deferredPass->SetMode(DeferredRenderPass::LightHeatmap);
+        if (IsKeyPressed(KEY_C)) deferredPass->ToggleLightCulling();
+        // [-] / [=] dim or brighten the sun in 5% steps
+        if (IsKeyPressed(KEY_MINUS)) sunIntensity = Clamp(sunIntensity - 0.05f, 0.0f, 1.0f);
+        if (IsKeyPressed(KEY_EQUAL)) sunIntensity = Clamp(sunIntensity + 0.05f, 0.0f, 1.0f);
         if (IsKeyPressed(KEY_SPACE)) deferredPass->TogglePause();
         if (IsKeyPressed(KEY_M)) deferredPass->ToggleMarkers();
         if (IsKeyPressed(KEY_N)) deferredPass->ToggleNormalMapping();
+        // [T] toggles per-pass profiling; it drains the GPU between passes, which lowers the frame rate.
+        if (IsKeyPressed(KEY_T)) gpuTimer.SetEnabled(!gpuTimer.IsEnabled());
         deferredPass->Advance(elapsedSeconds);
 
         if (!deferredPass->IsPaused())
@@ -241,6 +213,7 @@ void Demo7Deferred::UpdateShadowVolume()
     LightData& sun = _Scene->Lights[DeferredRenderPass::SunLightIndex];
     sun.target = center;
     sun.position = Vector3Subtract(center, Vector3Scale(sunDirection, SunDistance));
+    sun.color = ScaleColor(SunColor, sunIntensity);
     sun.dirty = true;
 }
 
@@ -249,9 +222,11 @@ void Demo7Deferred::DrawOffscreen()
     // Render the sun's shadow map before the G-buffer and lighting passes read it.
     if (shadowPass == nullptr) return;
     UpdateShadowVolume();
+    gpuTimer.Begin(GpuTimer::Shadow);
     shadowPass->BeginScene();
     shadowPass->Render();
     shadowPass->EndScene();
+    gpuTimer.End();
 }
 
 void Demo7Deferred::DrawFrame()
@@ -274,6 +249,8 @@ void Demo7Deferred::DrawGUI()
         deferredPass != nullptr && deferredPass->IsNormalMapping() ? "ON" : "OFF"), 10, 168, 24, RAYWHITE);
     DrawText(TextFormat("Arrow keys move  |  right-drag turn  |  wheel zoom  |  shadows within %.0f units of view",
         ShadowRange*0.5f), 10, 198, 24, RAYWHITE);
+    DrawText(TextFormat("[-]/[=] sun intensity: %d%%  |  %d objects", (int)roundf(sunIntensity*100.0f),
+        objectCount), 10, 288, 24, RAYWHITE);
 
     if (shadowPass != nullptr)
     {
@@ -289,6 +266,27 @@ void Demo7Deferred::DrawGUI()
         DrawText("Sun shadow map", (int)target.x, (int)target.y - 26, 20, RAYWHITE);
     }
     DrawText(deferredPass != nullptr ? deferredPass->ModeName() : "", 10, SCREEN_HEIGHT - 42, 26, LIME);
+
+    // GPU time per pass (timer queries), independent of CPU-side cost such as skinning.
+    const auto ms = [&](GpuTimer::Phase phase) { return gpuTimer.Milliseconds(phase); };
+    const char* gpuLine = gpuTimer.IsActive(GpuTimer::Forward)
+        ? TextFormat("[T] pass ms:  shadow %.2f  +  forward %.2f  =  %.2f ms",
+            ms(GpuTimer::Shadow), ms(GpuTimer::Forward), ms(GpuTimer::Shadow) + ms(GpuTimer::Forward))
+        : TextFormat("[T] pass ms:  shadow %.2f  +  G-buffer %.2f  +  lighting %.2f  =  %.2f ms",
+            ms(GpuTimer::Shadow), ms(GpuTimer::Geometry), ms(GpuTimer::Lighting),
+            ms(GpuTimer::Shadow) + ms(GpuTimer::Geometry) + ms(GpuTimer::Lighting));
+    if (!gpuTimer.IsEnabled()) gpuLine = "[T] pass profiling: OFF (frame rate unaffected)";
+    DrawText(gpuLine, 10, 228, 24, YELLOW);
+    if (deferredPass != nullptr)
+    {
+        DrawText(deferredPass->IsLightCulling()
+            ? TextFormat("[C] tiled light culling: ON (%.1f lights per %dpx tile)  |  [7] light heatmap",
+                deferredPass->AverageLightsPerTile(), DeferredRenderPass::TileSize)
+            : TextFormat("[C] tiled light culling: OFF (every pixel tests all %d lights)  |  [7] light heatmap",
+                DeferredRenderPass::LightCount),
+            10, 258, 24, YELLOW);
+    }
+    gpuTimer.EndFrame();
 }
 
 void Demo7Deferred::OnConfigKnightApp()
@@ -337,4 +335,5 @@ void Demo7Deferred::OnConfigureInput()
     Input.AddKeyButton(KEY_FOUR, "DEFERRED", TouchButtonAnchor::TopRight);
     Input.AddKeyButton(KEY_SIX, "SHADOW", TouchButtonAnchor::TopRight);
     Input.AddKeyButton(KEY_N, "NMAP", TouchButtonAnchor::TopRight);
+    Input.AddKeyButton(KEY_C, "CULL", TouchButtonAnchor::TopRight);
 }
