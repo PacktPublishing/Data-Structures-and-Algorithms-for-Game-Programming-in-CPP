@@ -64,7 +64,15 @@ bool DeferredRenderPass::Create(Scene* scene, int width, int height)
     std::uniform_real_distribution<float> travelSpeed(LightMinSpeed, LightMaxSpeed);
     for (int i = 0; i < LightCount; ++i)
     {
-        homes[i] = { home(random), 1.45f, home(random) };
+        homes[i] = { home(random), LightLowHeight, home(random) };
+        if (i % 3 == 0)  // High flyers light the well roofs
+            homes[i].y = LightHighMinHeight + (LightHighMaxHeight - LightHighMinHeight)*(phase(random)/(2.0f*PI));
+        if (i >= LightCount - CameraLightCount)
+        {
+            // Camera fireflies start anywhere inside their smaller area (relative to its centre).
+            homes[i].x *= CameraLightHalfExtent/LightAreaHalfExtent;
+            homes[i].z *= CameraLightHalfExtent/LightAreaHalfExtent;
+        }
         const float heading = phase(random);
         velocities[i] = Vector2Scale(Vector2{ cosf(heading), sinf(heading) }, travelSpeed(random));
         phases[i] = { phase(random), phase(random), phase(random) };
@@ -400,16 +408,30 @@ static float BounceInRange(float value, float limit)
 
 void DeferredRenderPass::UploadLights(Shader shader)
 {
+    // Centre of the camera fireflies' area: on the ground, a little past the camera target
+    // in the direction the camera faces, kept far enough inside the floor that the area fits.
+    const Camera3D* camera3D = pActiveCamera->GetCamera3D();
+    Vector2 facing = { camera3D->target.x - camera3D->position.x, camera3D->target.z - camera3D->position.z };
+    if (Vector2LengthSqr(facing) > 0.0001f) facing = Vector2Normalize(facing);
+    const float centreLimit = LightAreaHalfExtent - CameraLightHalfExtent;
+    const Vector2 swarmCentre = {
+        Clamp(camera3D->target.x + facing.x*CameraLightAhead, -centreLimit, centreLimit),
+        Clamp(camera3D->target.z + facing.y*CameraLightAhead, -centreLimit, centreLimit)
+    };
+
     for (int i = 0; i < LightCount; ++i)
     {
-        // Firefly flight: straight-line travel that bounces off the floor edges, a quick
+        // Firefly flight: straight-line travel that bounces off the edges of its area, a quick
         // sideways flutter, and a bob up and down.
+        const bool followsCamera = i >= LightCount - CameraLightCount;
+        const float halfExtent = followsCamera ? CameraLightHalfExtent : LightAreaHalfExtent;
+        const Vector2 centre = followsCamera ? swarmCentre : Vector2{ 0.0f, 0.0f };
         const float flutterX = LightFlutter*std::sin(phases[i].x + time*speeds[i].x*LightFlutterRate);
         const float flutterZ = LightFlutter*std::sin(phases[i].z + time*speeds[i].z*LightFlutterRate);
         positions[i] = {
-            BounceInRange(homes[i].x + velocities[i].x*time, LightAreaHalfExtent) + flutterX,
+            centre.x + BounceInRange(homes[i].x + velocities[i].x*time, halfExtent) + flutterX,
             homes[i].y + 0.95f*std::sin(phases[i].y + time*speeds[i].y*LightBobRate),
-            BounceInRange(homes[i].z + velocities[i].y*time, LightAreaHalfExtent) + flutterZ
+            centre.y + BounceInRange(homes[i].z + velocities[i].y*time, halfExtent) + flutterZ
         };
     }
     const Vector3 camera = pActiveCamera->GetPosition();
