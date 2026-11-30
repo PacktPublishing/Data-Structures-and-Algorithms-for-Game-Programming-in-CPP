@@ -3,6 +3,7 @@
 #include "Knight.h"
 #include "GpuTimer.h"
 
+#include <string>
 #include <vector>
 
 class LitDepthRenderPass;
@@ -12,12 +13,17 @@ class DeferredRenderPass : public SceneRenderPass
 public:
     // Values match displayMode in def_lighting.fs.
     enum Mode { Position, Normal, Albedo, Shaded, Forward, ShadowOnly, LightHeatmap };
-    static constexpr int LightCount = 200;
+    // Point lights: up to MaxLightCount. Each needs two uniform vectors (position and color)
+    // in the lighting shader, so a GPU with a small uniform limit gets fewer; see
+    // LightCountForUniformVectors() and SetLightCount().
+    static constexpr int MaxLightCount = 200;
+    static constexpr int MinLightCount = 8;
+    static constexpr int UniformVectorsPerLight = 2;
+    static constexpr int ReservedUniformVectors = 32; // Everything else in def_lighting.fs (about 24, plus margin)
     static constexpr float LightAreaHalfExtent = 66.0f; // Lights travel within +/- this (the 140x140 floor)
-    // The last CameraLightCount lights are "camera fireflies": they fly inside a smaller
+    // The last half of the lights are "camera fireflies": they fly inside a smaller
     // area that stays centred a little ahead of where the camera looks, so the view always
     // has a dense swarm while the rest roam the whole floor.
-    static constexpr int CameraLightCount = 100;
     static constexpr float CameraLightHalfExtent = 21.0f; // Camera fireflies fly within +/- this of the centre
     static constexpr float CameraLightAhead = 12.0f;      // Centre is this far past the camera target
     // Firefly motion: lights travel across the floor at these speeds (units per second),
@@ -43,8 +49,17 @@ public:
     // exactly up to 2^24, so each channel carries 24 light bits (as a plain number, never
     // raw bit patterns, which could be NaNs or denormals the GPU might alter).
     static constexpr int LightBitsPerChannel = 24;
-    static constexpr int LightMaskChannels = (LightCount + LightBitsPerChannel - 1)/LightBitsPerChannel;
-    static constexpr int LightMaskTexelsPerTile = (LightMaskChannels + 3)/4;
+
+    // Most lights whose positions and colors fit in the given number of fragment uniform
+    // vectors, between MinLightCount and MaxLightCount and even, so half can follow the
+    // camera. 0 (limit unknown) gives MaxLightCount.
+    static int LightCountForUniformVectors(int uniformVectors);
+    // Call before Create(). Create() first tries count lights; if the shaders fail to link it
+    // drops to fallbackCount, then by a quarter at a time until they link.
+    void SetLightCount(int count, int fallbackCount);
+    int LightCount() const { return lightCount; }
+    int CameraLightCount() const { return lightCount/2; }
+
     void ToggleLightCulling() { lightCulling = !lightCulling; }
     bool IsLightCulling() const { return lightCulling; }
     float AverageLightsPerTile() const { return averageLightsPerTile; }
@@ -100,13 +115,22 @@ private:
     Shader geometryShader = { 0 };
     Shader lightingShader = { 0 };
     Shader forwardShader = {};
-    Vector3 colors[LightCount] = {};
-    Vector3 positions[LightCount] = {};
+    bool LoadLightingShaders(const std::string& quadVertexSource, const std::string& geometryVertexSource,
+        const std::string& lightingSource);
+    void UnloadLightingShaders();
+    // The per-tile light bitmask: LightBitsPerChannel lights per float channel, 4 channels per texel.
+    int MaskChannels() const { return (lightCount + LightBitsPerChannel - 1)/LightBitsPerChannel; }
+    int MaskTexelsPerTile() const { return (MaskChannels() + 3)/4; }
+
+    int lightCount = MaxLightCount;
+    int fallbackLightCount = MaxLightCount; // First count to try if lightCount fails to link
+    Vector3 colors[MaxLightCount] = {};
+    Vector3 positions[MaxLightCount] = {};
     Texture2D markerTexture = {};
-    Vector3 homes[LightCount] = {};      // Start position of each light
-    Vector2 velocities[LightCount] = {}; // Ground-plane travel velocity of each light
-    Vector3 phases[LightCount] = {};
-    Vector3 speeds[LightCount] = {};
+    Vector3 homes[MaxLightCount] = {};      // Start position of each light
+    Vector2 velocities[MaxLightCount] = {}; // Ground-plane travel velocity of each light
+    Vector3 phases[MaxLightCount] = {};
+    Vector3 speeds[MaxLightCount] = {};
     float time = 0.0f;
     bool paused = false;
     bool showMarkers = true;
@@ -119,9 +143,9 @@ private:
     int lightGridTextureUnit = 5;
 
     Matrix viewProj = {};              // Camera view-projection used for the G-buffer this frame
-    Texture2D lightGridTexture = {};   // RGBA32F, LightMaskTexelsPerTile texels per tile
+    Texture2D lightGridTexture = {};   // RGBA32F, MaskTexelsPerTile() texels per tile
     std::vector<float> lightGrid;      // CPU copy: 4 floats per texel, row-major from the bottom
-    std::vector<unsigned int> lightBits; // LightMaskChannels words of LightBitsPerChannel bits per tile
+    std::vector<unsigned int> lightBits; // MaskChannels() words of LightBitsPerChannel bits per tile
     int tilesX = 0;
     int tilesY = 0;
     float averageLightsPerTile = 0.0f;

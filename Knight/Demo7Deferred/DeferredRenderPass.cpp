@@ -28,6 +28,44 @@ static std::string LoadShaderSource(const std::string& path)
     return source;
 }
 
+int DeferredRenderPass::LightCountForUniformVectors(int uniformVectors)
+{
+    if (uniformVectors <= 0) return MaxLightCount;
+    const int fits = (uniformVectors - ReservedUniformVectors)/UniformVectorsPerLight;
+    return std::clamp(fits, MinLightCount, MaxLightCount) & ~1;  // Even, so half can follow the camera
+}
+
+void DeferredRenderPass::SetLightCount(int count, int fallbackCount)
+{
+    lightCount = std::clamp(count, MinLightCount, MaxLightCount) & ~1;
+    fallbackLightCount = std::clamp(fallbackCount, MinLightCount, MaxLightCount) & ~1;
+}
+
+// Builds the deferred lighting shader and the forward shader for lightCount point lights.
+// LIGHT_COUNT is injected into the source, so C++ and GLSL can never disagree on the count.
+bool DeferredRenderPass::LoadLightingShaders(const std::string& quadVertexSource,
+    const std::string& geometryVertexSource, const std::string& lightingSource)
+{
+    UnloadLightingShaders();
+    std::string deferredSource = lightingSource;
+    deferredSource.insert(deferredSource.find('\n') + 1, TextFormat("#define LIGHT_COUNT %d\n", lightCount));
+    std::string forwardSource = deferredSource;
+    forwardSource.insert(forwardSource.find('\n') + 1, "#define FORWARD_PASS\n");
+    lightingShader = LoadShaderFromMemory(quadVertexSource.c_str(), deferredSource.c_str());
+    forwardShader = LoadShaderFromMemory(geometryVertexSource.c_str(), forwardSource.c_str());
+    const auto valid = [](Shader shader) { return shader.id != 0 && shader.id != rlGetShaderIdDefault(); };
+    return valid(lightingShader) && valid(forwardShader);
+}
+
+void DeferredRenderPass::UnloadLightingShaders()
+{
+    // UnloadShader leaves raylib's default shader alone, which a failed load returns.
+    if (lightingShader.id != 0) UnloadShader(lightingShader);
+    if (forwardShader.id != 0) UnloadShader(forwardShader);
+    lightingShader = {};
+    forwardShader = {};
+}
+
 bool DeferredRenderPass::Create(Scene* scene, int width, int height)
 {
     pScene = scene;
@@ -43,19 +81,27 @@ bool DeferredRenderPass::Create(Scene* scene, int width, int height)
     const std::string geometryVertexSource = LoadShaderSource(shaderPath + "def_geometry.vs");
     const std::string geometryFragmentSource = LoadShaderSource(shaderPath + "def_geometry.fs");
     const std::string quadVertexSource = LoadShaderSource(shaderPath + "def_lighting.vs");
-    // def_lighting.fs builds both the deferred lighting pass and the forward comparison pass;
-    // the point light count comes from LightCount so C++ and GLSL can never disagree.
-    std::string lightingSource = LoadShaderSource(shaderPath + "def_lighting.fs");
+    // def_lighting.fs builds both the deferred lighting pass and the forward comparison pass.
+    const std::string lightingSource = LoadShaderSource(shaderPath + "def_lighting.fs");
     if (geometryVertexSource.empty() || geometryFragmentSource.empty() || quadVertexSource.empty() ||
         lightingSource.empty()) return false;
-    lightingSource.insert(lightingSource.find('\n') + 1, TextFormat("#define LIGHT_COUNT %d\n", LightCount));
-    std::string forwardSource = lightingSource;
-    forwardSource.insert(forwardSource.find('\n') + 1, "#define FORWARD_PASS\n");
     geometryShader = LoadShaderFromMemory(geometryVertexSource.c_str(), geometryFragmentSource.c_str());
-    lightingShader = LoadShaderFromMemory(quadVertexSource.c_str(), lightingSource.c_str());
-    forwardShader = LoadShaderFromMemory(geometryVertexSource.c_str(), forwardSource.c_str());
-    const auto valid = [](Shader shader) { return shader.id != 0 && shader.id != rlGetShaderIdDefault(); };
-    if (!valid(geometryShader) || !valid(lightingShader) || !valid(forwardShader)) return false;
+    if (geometryShader.id == 0 || geometryShader.id == rlGetShaderIdDefault()) return false;
+
+    // Drivers often accept more uniforms than they report (the Adreno 650 reports 256 vectors
+    // but links the 200-light shader, about 424), so the real test is whether the shaders
+    // link. If they do not, drop to the fallback count (what the reported limit allows), and
+    // from there by a quarter at a time.
+    while (!LoadLightingShaders(quadVertexSource, geometryVertexSource, lightingSource))
+    {
+        if (lightCount <= MinLightCount) return false;
+        const int fewer = lightCount > fallbackLightCount ? fallbackLightCount
+                                                          : std::max(MinLightCount, (lightCount*3/4) & ~1);
+        TraceLog(LOG_WARNING, "DEFERRED: Lighting shaders did not link with %d point lights, retrying with %d",
+            lightCount, fewer);
+        lightCount = fewer;
+    }
+    TraceLog(LOG_INFO, "DEFERRED: %d point lights (%d follow the camera)", lightCount, CameraLightCount());
 
     lightingShader.locs[SHADER_LOC_VECTOR_VIEW] = GetShaderLocation(lightingShader, "viewPosition");
     rlEnableShader(lightingShader.id);
@@ -79,12 +125,12 @@ bool DeferredRenderPass::Create(Scene* scene, int width, int height)
     // Lights start anywhere on the floor and travel across it in straight lines.
     std::uniform_real_distribution<float> home(-LightAreaHalfExtent, LightAreaHalfExtent);
     std::uniform_real_distribution<float> travelSpeed(LightMinSpeed, LightMaxSpeed);
-    for (int i = 0; i < LightCount; ++i)
+    for (int i = 0; i < lightCount; ++i)
     {
         homes[i] = { home(random), LightLowHeight, home(random) };
         if (i % 3 == 0)  // High flyers light the well roofs
             homes[i].y = LightHighMinHeight + (LightHighMaxHeight - LightHighMinHeight)*(phase(random)/(2.0f*PI));
-        if (i >= LightCount - CameraLightCount)
+        if (i >= lightCount - CameraLightCount())
         {
             // Camera fireflies start anywhere inside their smaller area (relative to its centre).
             homes[i].x *= CameraLightHalfExtent/LightAreaHalfExtent;
@@ -219,7 +265,7 @@ const char* DeferredRenderPass::ModeName() const
     case Albedo: return "ALBEDO BUFFER";
     case Forward: return "FORWARD LIGHTING";
     case ShadowOnly: return "SUN SHADOW (PCF) VISIBILITY";
-    case LightHeatmap: return TextFormat("POINT LIGHTS EVALUATED PER PIXEL (blue 0 .. red %d)", LightCount);
+    case LightHeatmap: return TextFormat("POINT LIGHTS EVALUATED PER PIXEL (blue 0 .. red %d)", lightCount);
     default: return "DEFERRED LIGHTING";
     }
 }
@@ -254,9 +300,9 @@ bool DeferredRenderPass::CreateGBuffer(int width, int height)
     // Light grid: a light bitmask per screen tile, rebuilt every frame.
     tilesX = (width + TileSize - 1)/TileSize;
     tilesY = (height + TileSize - 1)/TileSize;
-    lightBits.assign((size_t)tilesX*tilesY*LightMaskChannels, 0u);
-    lightGrid.assign((size_t)tilesX*LightMaskTexelsPerTile*tilesY*4, 0.0f);
-    Image gridImage = { lightGrid.data(), tilesX*LightMaskTexelsPerTile, tilesY, 1, PIXELFORMAT_UNCOMPRESSED_R32G32B32A32 };
+    lightBits.assign((size_t)tilesX*tilesY*MaskChannels(), 0u);
+    lightGrid.assign((size_t)tilesX*MaskTexelsPerTile()*tilesY*4, 0.0f);
+    Image gridImage = { lightGrid.data(), tilesX*MaskTexelsPerTile(), tilesY, 1, PIXELFORMAT_UNCOMPRESSED_R32G32B32A32 };
     lightGridTexture = LoadTextureFromImage(gridImage);  // Copies the data; the vector stays ours
     SetTextureFilter(lightGridTexture, TEXTURE_FILTER_POINT);
     return lightGridTexture.id != 0;
@@ -302,7 +348,7 @@ void DeferredRenderPass::BuildLightGrid()
     for (Vector4& plane : planes)
         plane = Vector4Scale(plane, 1.0f/Vector3Length(Vector3{ plane.x, plane.y, plane.z }));
 
-    for (int i = 0; i < LightCount; ++i)
+    for (int i = 0; i < lightCount; ++i)
     {
         // Skip lights whose sphere is fully outside the view frustum.
         bool visible = true;
@@ -344,19 +390,19 @@ void DeferredRenderPass::BuildLightGrid()
         const unsigned int bit = 1u << (i % LightBitsPerChannel);
         for (int ty = ty0; ty <= ty1; ++ty)
             for (int tx = tx0; tx <= tx1; ++tx)
-                lightBits[(size_t)(ty*tilesX + tx)*LightMaskChannels + word] |= bit;
+                lightBits[(size_t)(ty*tilesX + tx)*MaskChannels() + word] |= bit;
         totalEntries += (long long)(tx1 - tx0 + 1)*(ty1 - ty0 + 1);
     }
     averageLightsPerTile = (float)totalEntries/(float)tileCount;
 
     // Each 24-bit word goes into one float channel as an exact integer value.
-    const int texelsPerRow = tilesX*LightMaskTexelsPerTile;
+    const int texelsPerRow = tilesX*MaskTexelsPerTile();
     for (int ty = 0; ty < tilesY; ++ty)
         for (int tx = 0; tx < tilesX; ++tx)
-            for (int word = 0; word < LightMaskChannels; ++word)
+            for (int word = 0; word < MaskChannels(); ++word)
             {
-                const size_t texel = (size_t)ty*texelsPerRow + (size_t)tx*LightMaskTexelsPerTile + word/4;
-                lightGrid[texel*4 + word % 4] = (float)lightBits[(size_t)(ty*tilesX + tx)*LightMaskChannels + word];
+                const size_t texel = (size_t)ty*texelsPerRow + (size_t)tx*MaskTexelsPerTile() + word/4;
+                lightGrid[texel*4 + word % 4] = (float)lightBits[(size_t)(ty*tilesX + tx)*MaskChannels() + word];
             }
     UpdateTexture(lightGridTexture, lightGrid.data());
 }
@@ -435,11 +481,11 @@ void DeferredRenderPass::UploadLights(Shader shader)
         Clamp(camera3D->target.z + facing.y*CameraLightAhead, -centreLimit, centreLimit)
     };
 
-    for (int i = 0; i < LightCount; ++i)
+    for (int i = 0; i < lightCount; ++i)
     {
         // Firefly flight: straight-line travel that bounces off the edges of its area, a quick
         // sideways flutter, and a bob up and down.
-        const bool followsCamera = i >= LightCount - CameraLightCount;
+        const bool followsCamera = i >= lightCount - CameraLightCount();
         const float halfExtent = followsCamera ? CameraLightHalfExtent : LightAreaHalfExtent;
         const Vector2 centre = followsCamera ? swarmCentre : Vector2{ 0.0f, 0.0f };
         const float flutterX = LightFlutter*std::sin(phases[i].x + time*speeds[i].x*LightFlutterRate);
@@ -452,8 +498,8 @@ void DeferredRenderPass::UploadLights(Shader shader)
     }
     const Vector3 camera = pActiveCamera->GetPosition();
     SetShaderValue(shader, GetShaderLocation(shader, "viewPosition"), &camera, SHADER_UNIFORM_VEC3);
-    SetShaderValueV(shader, GetShaderLocation(shader, "lightPositions[0]"), positions, SHADER_UNIFORM_VEC3, LightCount);
-    SetShaderValueV(shader, GetShaderLocation(shader, "lightColors[0]"), colors, SHADER_UNIFORM_VEC3, LightCount);
+    SetShaderValueV(shader, GetShaderLocation(shader, "lightPositions[0]"), positions, SHADER_UNIFORM_VEC3, lightCount);
+    SetShaderValueV(shader, GetShaderLocation(shader, "lightColors[0]"), colors, SHADER_UNIFORM_VEC3, lightCount);
 }
 
 void DeferredRenderPass::UploadSun(Shader shader)
@@ -507,7 +553,7 @@ void DeferredRenderPass::DrawLightMarkers()
     const Camera3D camera = *pActiveCamera->GetCamera3D();
     rlDisableDepthMask();
     BeginBlendMode(BLEND_ADDITIVE);
-    for (int i = 0; i < LightCount; ++i)
+    for (int i = 0; i < lightCount; ++i)
     {
         const Vector3 color = colors[i];
         const Color tint = ColorFromNormalized(Vector4{ color.x, color.y, color.z, 0.9f });

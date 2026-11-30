@@ -1,4 +1,5 @@
 #include "Demo7Deferred.h"
+#include "GpuCaps.h"
 
 #include "rlgl.h"
 
@@ -145,6 +146,15 @@ void Demo7Deferred::Start()
           "void main() { finalColor = vec4(vec3(texture(texture0, fragTexCoord).r), 1.0); }\n");
 
     deferredPass = new DeferredRenderPass();
+    // Each point light takes two uniform vectors in the lighting shader. Drivers often accept
+    // more than the limit they report, so all 200 lights are tried first; only if the shaders
+    // fail to link does Create() fall back to what the reported limit allows (half of the
+    // lights always follow the camera).
+    const int uniformVectors = GpuCaps::MaxFragmentUniformVectors();
+    const int reportedFit = DeferredRenderPass::LightCountForUniformVectors(uniformVectors);
+    deferredPass->SetLightCount(DeferredRenderPass::MaxLightCount, reportedFit);
+    TraceLog(LOG_INFO, "DEFERRED: GPU reports %d fragment uniform vectors (room for %d point lights); trying %d",
+        uniformVectors, reportedFit, DeferredRenderPass::MaxLightCount);
     deferredPass->SetShadowSource(shadowPass);
     deferredPass->SetGpuTimer(&gpuTimer);
     if (!deferredPass->Create(_Scene, Display::Width(), Display::Height()))
@@ -252,7 +262,7 @@ void Demo7Deferred::DrawGUI()
     }
     DrawText("G-buffer: [1] position  [2] normal  [3] albedo", 10, 48, 24, RAYWHITE);
     DrawText(TextFormat("%d moving point lights  |  [4] deferred  [5] forward  [Space] pause motion",
-        DeferredRenderPass::LightCount), 10, 78, 24, RAYWHITE);
+        (deferredPass != nullptr ? deferredPass->LightCount() : 0)), 10, 78, 24, RAYWHITE);
     DrawText(TextFormat("[M] toggle light markers  |  %.2f ms/frame (uncapped)", GetFrameTime()*1000.0f),
         10, 108, 24, RAYWHITE);
     DrawText("Sun light casts a PCF shadow  |  [6] shadow visibility", 10, 138, 24, RAYWHITE);
@@ -277,7 +287,7 @@ void Demo7Deferred::DrawGUI()
             ? TextFormat("[C] tiled light culling: ON (%.1f lights per %dpx tile)  |  [7] light heatmap",
                 deferredPass->AverageLightsPerTile(), DeferredRenderPass::TileSize)
             : TextFormat("[C] tiled light culling: OFF (every pixel tests all %d lights)  |  [7] light heatmap",
-                DeferredRenderPass::LightCount),
+                deferredPass->LightCount()),
             10, 258, 24, YELLOW);
     }
     gpuTimer.EndFrame();
@@ -288,7 +298,7 @@ void Demo7Deferred::DrawGUI()
 void Demo7Deferred::DrawTouchGUI()
 {
     DrawText(TextFormat("%d moving point lights  |  %d objects  |  %.2f ms/frame",
-        DeferredRenderPass::LightCount, objectCount, GetFrameTime()*1000.0f), 10, 48, 24, RAYWHITE);
+        (deferredPass != nullptr ? deferredPass->LightCount() : 0), objectCount, GetFrameTime()*1000.0f), 10, 48, 24, RAYWHITE);
     DrawText("Left pad moves  |  drag turns  |  pinch zooms", 10, 78, 24, RAYWHITE);
     DrawText(PassTimesText(), 10, 108, 24, YELLOW);
     if (deferredPass != nullptr && deferredPass->IsLightCulling() && !gpuTimer.IsActive(GpuTimer::Forward))
