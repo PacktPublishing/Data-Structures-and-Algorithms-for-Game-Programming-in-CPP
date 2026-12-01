@@ -5,8 +5,9 @@
 namespace GpuCaps
 {
     // Uniform vec4 slots one fragment shader may use: GL_MAX_FRAGMENT_UNIFORM_VECTORS on
-    // OpenGL ES (at least 224 on ES 3.0), GL_MAX_FRAGMENT_UNIFORM_COMPONENTS / 4 on desktop.
-    // Setting the environment variable KNIGHT_MAX_FRAGMENT_UNIFORM_VECTORS lowers the value,
-    // to try a small GPU's limit on a large one. Returns 0 if the platform cannot tell.
+    // OpenGL ES and WebGL 2 (at least 224 on ES 3.0), GL_MAX_FRAGMENT_UNIFORM_COMPONENTS / 4
+    // on desktop. Setting the environment variable KNIGHT_MAX_FRAGMENT_UNIFORM_VECTORS lowers
+    // the value, to try a small GPU's limit on a large one (not on web, which has no
+    // environment). Returns 0 if the driver cannot tell.
     int MaxFragmentUniformVectors();
 }

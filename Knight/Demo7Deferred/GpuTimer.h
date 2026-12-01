@@ -7,6 +7,8 @@
 // Asynchronous GL timer queries were tried first, but on Windows drivers the
 // first query of a frame also absorbed unrelated GPU work (a 0.5 ms shadow pass
 // read 3.3 ms). Draining costs some frame rate, so profiling can be toggled.
+// On web, a 1-pixel read-back does the draining, since WebGL's finish() does not wait;
+// readings there also include the browser's own command forwarding.
 class GpuTimer
 {
 public:

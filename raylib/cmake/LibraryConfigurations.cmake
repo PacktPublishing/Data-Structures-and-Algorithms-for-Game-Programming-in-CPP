@@ -108,9 +108,14 @@ elseif (${PLATFORM} STREQUAL "Win32")
 
 elseif (${PLATFORM} STREQUAL "Web")
     set(PLATFORM_CPP "PLATFORM_WEB")
+    # Knight: WebGL 2 (OpenGL ES 3.0) is the web baseline, as on Android; every current browser has it.
+    # raylib's CMakeLists then links with -sMIN_WEBGL_VERSION=2. Pass -DGRAPHICS=GRAPHICS_API_OPENGL_ES2
+    # to go back to WebGL 1.
     if(NOT GRAPHICS)
-        set(GRAPHICS "GRAPHICS_API_OPENGL_ES2")
+        set(GRAPHICS "GRAPHICS_API_OPENGL_ES3")
     endif()
+    # Knight: keep raylib's built-in default shaders at #version 100, for the same reason as on Android.
+    add_definitions(-DRL_DEFAULT_SHADER_GLSL100)
     set(CMAKE_STATIC_LIBRARY_SUFFIX ".a")
 
 elseif (${PLATFORM} STREQUAL "Android")

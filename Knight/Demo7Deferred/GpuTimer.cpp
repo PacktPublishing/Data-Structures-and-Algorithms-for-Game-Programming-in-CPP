@@ -11,7 +11,19 @@ static void WaitForGpu() { glFinish(); }
 #include "external/glad.h"
 static void WaitForGpu() { glFinish(); }
 #else
-static void WaitForGpu() {}
+#include <GLES3/gl3.h>
+// WebGL's finish() does not wait for the GPU in Chrome (it acts as a flush), but reading back a
+// pixel must. Read from the default framebuffer: the bound one may have no color attachment (the
+// shadow pass), and the GPU runs commands in order, so this still waits for all earlier work.
+static void WaitForGpu()
+{
+    GLint readFramebuffer = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    unsigned char pixel[4];
+    glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)readFramebuffer);
+}
 #endif
 
 void GpuTimer::Begin(Phase phase)

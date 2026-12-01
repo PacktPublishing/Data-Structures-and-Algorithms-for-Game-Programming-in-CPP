@@ -5,9 +5,9 @@
 #include <algorithm>
 #include <cstdlib>
 
-#if defined(PLATFORM_ANDROID)
+#if defined(PLATFORM_ANDROID) || defined(PLATFORM_WEB)
 #include <GLES3/gl3.h>
-#elif !defined(PLATFORM_WEB)
+#else
 // raylib already loads OpenGL through GLAD; this only declares its function pointers.
 #include "external/glad.h"
 #endif
@@ -15,9 +15,9 @@
 int GpuCaps::MaxFragmentUniformVectors()
 {
     int vectors = 0;
-#if defined(PLATFORM_ANDROID)
+#if defined(PLATFORM_ANDROID) || defined(PLATFORM_WEB)
     glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_VECTORS, &vectors);
-#elif !defined(PLATFORM_WEB)
+#else
     // Core GL 3.3 counts single floats; four make one vec4 slot.
     int components = 0;
     glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, &components);
