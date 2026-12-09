@@ -122,6 +122,7 @@ protected:
 	unsigned char _LoadState;
 
 	Model _Model = { 0 };
+	std::vector<Shader> _SavedShaders;		//Material shaders kept aside while an override shader draws; reused every draw
 	int _AnimationIndex;
 	int _CurrentFrame[2] = { 0 };			//Current frame indices for the current and next animations
 

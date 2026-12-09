@@ -1,0 +1,6 @@
+# Files Demo1 loads, relative to resources/. Only these are packaged for the web build.
+shaders
+fonts/mecha.png
+models/obj/castle.obj
+models/obj/castle_diffuse.png
+models/gltf/robot.glb

@@ -12,7 +12,9 @@ bool LitDepthRenderPass::Create(Scene* sc)
 {
 	__super::Create(sc);
 
-	depthShader = LoadShader((Knight::Instance->Config.ResourcesBasePath + KNIGHT_SHADER_DIRECTORY "kn_depth.vs").c_str(), (Knight::Instance->Config.ResourcesBasePath + KNIGHT_SHADER_DIRECTORY "kn_depth.fs").c_str());
+	// kn-lit-depth.vs + shadow_depth.fs exist for every shader profile and honour alpha testing.
+	depthShader = LoadShader((Knight::Instance->Config.ResourcesBasePath + KNIGHT_SHADER_DIRECTORY "kn-lit-depth.vs").c_str(), (Knight::Instance->Config.ResourcesBasePath + KNIGHT_SHADER_DIRECTORY "shadow_depth.fs").c_str());
+	InitRenderPassUniforms(depthShader);
 
 	Hints.pOverrideShader = &depthShader;
 
@@ -66,7 +68,7 @@ void LitDepthRenderPass::Render()
 	{
 		if (pScene->Lights[i].enabled) 
 		{
-			pLightCamera->SetUp(pScene->Lights[i].position, pScene->Lights[i].target, 45);
+			pLightCamera->SetUp(pScene->Lights[i].position, pScene->Lights[i].target, ShadowExtent);
 
 			BeginTextureMode(ShadowMaps[i]);
 
@@ -74,10 +76,17 @@ void LitDepthRenderPass::Render()
 		    // Clear the depth buffer to the farthest value (1.0) so objects behind occluders are marked as in shadow.
 			rlClearColor(0, 0, 0, 0); // Clear color buffer (not used, but good practice)
 			rlClearScreenBuffers();
-			// Set the shadow map texture for the current light
-			SetShaderValueTexture(depthShader, ShadowMapsLocs[i], ShadowMaps[i].depth);
 
+			// BeginMode3D builds the projection from the current clip planes,
+			// so override them only around that call.
+			const float defaultNear = (float)rlGetCullDistanceNear();
+			const float defaultFar = (float)rlGetCullDistanceFar();
+			if (ShadowFar > ShadowNear && ShadowNear > 0.0f)
+				rlSetClipPlanes(ShadowNear, ShadowFar);
 			BeginMode3D(*pLightCamera->GetCamera3D());
+			rlSetClipPlanes(defaultNear, defaultFar);
+			LightViewProj[i] = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+
 			SceneRenderPass::Render();
 			EndMode3D();
 

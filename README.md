@@ -19,6 +19,17 @@ Zhenyu George Li, Charles Shih-I Yeh</p>
 </p>
 
 <details open> 
+  <summary><h2>December 2026 Update</summary>
+<p>
+<ul>
+  <li>Upgrade Android build to use OpenGL ES 3.0, so Android can use same shaders as desktop.</li>
+  <li>Upgrade Web Emscripten build to use WebGL 2.0, so web builds can use same shaders as desktop.</li>
+  <li>knight framework: Add GPUTimer class and GPUCaps class</li>
+<ul>
+</p>
+</details>
+
+<details open> 
   <summary><h2>November 2026 Cross-Platform Update</summary>
 <p>
 <ul>
@@ -55,7 +66,7 @@ Zhenyu George Li, Charles Shih-I Yeh</p>
 </p>
 </details>
 
-<details open> 
+<details close> 
   <summary><h2>March 2026 update</summary>
 <p>
 <ul>

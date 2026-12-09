@@ -1,0 +1,14 @@
+# Files Demo7Deferred loads, relative to resources/. Only these are packaged for the web build.
+fonts/sparky.ttf
+models/m3d/suzanne.m3d
+models/obj/well.obj
+textures/P8.png
+textures/stonewall.png
+textures/stonewall_n.png
+shaders/glsl330/def_geometry.vs
+shaders/glsl330/def_geometry.fs
+shaders/glsl330/def_lighting.vs
+shaders/glsl330/def_lighting.fs
+# Shadow map pass (LitDepthRenderPass)
+shaders/gles200/kn-lit-depth.vs
+shaders/gles200/shadow_depth.fs

@@ -13,6 +13,7 @@ public:
 	virtual ~FlyThroughCamera();
 
 	void SetUp(Vector3 target, float dist, float yawAngle, float pitchAngle, float fovY, int projType);
+	void SetZoomSpeed(float speed) { zoomSpeed = speed; }
 
 	bool Update(float ElapsedSeconds) override;
 

@@ -172,8 +172,11 @@
     <ClInclude Include="ConeComponent.h" />
     <ClInclude Include="CubeComponent.h" />
     <ClInclude Include="CylinderComponent.h" />
+    <ClInclude Include="DeferredRenderPass.h" />
     <ClInclude Include="Display.h" />
     <ClInclude Include="ForwardRenderPass.h" />
+    <ClInclude Include="GpuCaps.h" />
+    <ClInclude Include="GpuTimer.h" />
     <ClInclude Include="InputBackend.h" />
     <ClInclude Include="InputSystem.h" />
     <ClInclude Include="KnightUtils.h" />
@@ -198,10 +201,13 @@
     <ClCompile Include="ConeComponent.cpp" />
     <ClCompile Include="CubeComponent.cpp" />
     <ClCompile Include="CylinderComponent.cpp" />
+    <ClCompile Include="DeferredRenderPass.cpp" />
     <ClCompile Include="Display.cpp" />
     <ClCompile Include="FlyThroughCamera.cpp" />
     <ClCompile Include="FlyThroughCamera.h" />
     <ClCompile Include="ForewardRenderPass.cpp" />
+    <ClCompile Include="GpuCaps.cpp" />
+    <ClCompile Include="GpuTimer.cpp" />
     <ClCompile Include="InputBackend.cpp" />
     <ClCompile Include="InputSystem.cpp" />
     <ClCompile Include="LitRenderPass.cpp" />

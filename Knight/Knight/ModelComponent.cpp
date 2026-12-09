@@ -117,14 +117,16 @@ void ModelComponent::Draw(RenderHints* pRH)
 {
 	if (pRH != nullptr && pRH->pOverrideShader != nullptr) {
 
-		Shader* pShaders = new Shader[_Model.materialCount];
+		// Swap every material to the override shader for this draw, then put the originals back.
+		// The saved copies live in a member so drawing does not allocate after the first frame.
+		_SavedShaders.resize(_Model.materialCount);
 		for (int i=0; i < _Model.materialCount; i++) {
-			pShaders[i] = _Model.materials[i].shader;
+			_SavedShaders[i] = _Model.materials[i].shader;
 			_Model.materials[i].shader = *pRH->pOverrideShader;
 		}
 		DrawModel(_Model, Vector3Zero(), 1.0f, _Color);
 		for (int i=0; i < _Model.materialCount; i++) {
-			_Model.materials[i].shader = pShaders[i];
+			_Model.materials[i].shader = _SavedShaders[i];
 		}
 	}
 	else

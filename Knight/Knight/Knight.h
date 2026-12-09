@@ -20,6 +20,7 @@
 #include "ForwardRenderPass.h"
 #include "LitDepthRenderPass.h"
 #include "LitShadowRenderPass.h"
+#include "DeferredRenderPass.h"
 #include "KnightUtils.h"
 #include "InputSystem.h"
 #include "Display.h"
