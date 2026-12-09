@@ -94,13 +94,26 @@ function(knight_add_game)
             "-sALLOW_MEMORY_GROWTH=1"
             "-sASSERTIONS=$<IF:$<CONFIG:Debug>,1,0>")
 
-        if(GAME_NAME STREQUAL "Demo1")
-            target_link_options(${GAME_NAME} PRIVATE
-                "--preload-file=${PROJECT_SOURCE_DIR}/resources/shaders@resources/shaders"
-                "--preload-file=${PROJECT_SOURCE_DIR}/resources/fonts/mecha.png@resources/fonts/mecha.png"
-                "--preload-file=${PROJECT_SOURCE_DIR}/resources/models/obj/castle.obj@resources/models/obj/castle.obj"
-                "--preload-file=${PROJECT_SOURCE_DIR}/resources/models/obj/castle_diffuse.png@resources/models/obj/castle_diffuse.png"
-                "--preload-file=${PROJECT_SOURCE_DIR}/resources/models/gltf/robot.glb@resources/models/gltf/robot.glb")
+        # A game can list the files and folders it loads, relative to resources/, one per line
+        # in web_resources.txt next to its sources ('#' starts a comment). Only those go into
+        # the download. Without the list the whole resources folder is packaged.
+        set(web_resource_list "${game_dir}/web_resources.txt")
+        if(EXISTS "${web_resource_list}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${web_resource_list}")
+            file(STRINGS "${web_resource_list}" web_resource_entries)
+            foreach(entry IN LISTS web_resource_entries)
+                string(REGEX REPLACE "#.*$" "" entry "${entry}")
+                string(STRIP "${entry}" entry)
+                if(entry STREQUAL "")
+                    continue()
+                endif()
+                if(NOT EXISTS "${PROJECT_SOURCE_DIR}/resources/${entry}")
+                    message(FATAL_ERROR
+                        "${web_resource_list} lists '${entry}', which is not in resources/")
+                endif()
+                target_link_options(${GAME_NAME} PRIVATE
+                    "--preload-file=${PROJECT_SOURCE_DIR}/resources/${entry}@resources/${entry}")
+            endforeach()
         else()
             target_link_options(${GAME_NAME} PRIVATE
                 "--preload-file=${PROJECT_SOURCE_DIR}/resources@resources")

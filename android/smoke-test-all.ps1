@@ -27,6 +27,35 @@ function Get-KnightGames {
         ForEach-Object { $_.Value })
 }
 
+function Set-AndroidStudioJava {
+    $studioRoots = @(
+        $env:ANDROID_STUDIO_HOME
+        foreach ($key in @(
+            'HKCU:\SOFTWARE\Android Studio',
+            'HKLM:\SOFTWARE\Android Studio',
+            'HKLM:\SOFTWARE\WOW6432Node\Android Studio'
+        )) {
+            (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).Path
+        }
+        if ($env:ProgramFiles) {
+            Join-Path $env:ProgramFiles 'Android\Android Studio'
+        }
+        if ($env:LOCALAPPDATA) {
+            Join-Path $env:LOCALAPPDATA 'Programs\Android Studio'
+        }
+    )
+
+    foreach ($studioRoot in $studioRoots) {
+        if (-not $studioRoot) { continue }
+        $javaHome = Join-Path $studioRoot 'jbr'
+        if (Test-Path -LiteralPath (Join-Path $javaHome 'bin\java.exe') -PathType Leaf) {
+            $env:JAVA_HOME = $javaHome
+            Write-Host "Using Android Studio Java: $javaHome"
+            return
+        }
+    }
+}
+
 function Set-AndroidSdkEnvironmentFromLocalProperties {
     $localProperties = Join-Path $PSScriptRoot 'local.properties'
     if (-not (Test-Path -LiteralPath $localProperties)) { return }
@@ -106,7 +135,7 @@ function Invoke-GradleBuild {
     $previousErrorActionPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $gradleWrapper ':app:assembleDebug' "-PknightGame=$Game" '--no-parallel' 2>&1 |
+        & $gradleWrapper '--project-dir' $PSScriptRoot ':app:assembleDebug' "-PknightGame=$Game" '--no-parallel' 2>&1 |
             Tee-Object -FilePath $LogPath |
             Out-Host
         return $LASTEXITCODE
@@ -116,6 +145,7 @@ function Invoke-GradleBuild {
     }
 }
 
+Set-AndroidStudioJava
 Set-AndroidSdkEnvironmentFromLocalProperties
 $allGames = Get-KnightGames
 if ($Samples) {

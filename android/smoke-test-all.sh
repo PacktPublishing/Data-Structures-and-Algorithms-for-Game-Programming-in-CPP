@@ -93,11 +93,28 @@ if [[ -n "$START_AT" ]]; then
     GAMES=("${FILTERED_GAMES[@]}")
 fi
 
-if [[ -z "${JAVA_HOME:-}" && "$(uname -s)" == Darwin ]]; then
-    if JAVA_HOME="$(/usr/libexec/java_home 2>/dev/null)"; then
-        export JAVA_HOME
-    elif [[ -x "/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/java" ]]; then
-        export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+if [[ "$(uname -s)" == Darwin ]]; then
+    studio_candidates=("${ANDROID_STUDIO_HOME:-}")
+    if command -v mdfind >/dev/null; then
+        while IFS= read -r studio; do
+            studio_candidates+=("$studio")
+        done < <(mdfind "kMDItemCFBundleIdentifier == 'com.google.android.studio*'" 2>/dev/null)
+    fi
+    studio_candidates+=("/Applications/Android Studio.app" "$HOME/Applications/Android Studio.app")
+    studio_java=
+    for studio in "${studio_candidates[@]}"; do
+        [[ -n "$studio" ]] || continue
+        candidate="$studio/Contents/jbr/Contents/Home"
+        if [[ -x "$candidate/bin/java" ]]; then
+            studio_java="$candidate"
+            break
+        fi
+    done
+    if [[ -n "$studio_java" ]]; then
+        export JAVA_HOME="$studio_java"
+        printf 'Using Android Studio Java: %s\n' "$JAVA_HOME"
+    elif [[ -z "${JAVA_HOME:-}" ]] && system_java="$(/usr/libexec/java_home 2>/dev/null)"; then
+        export JAVA_HOME="$system_java"
     fi
 fi
 

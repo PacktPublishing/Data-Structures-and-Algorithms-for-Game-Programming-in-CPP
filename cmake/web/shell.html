@@ -10,6 +10,10 @@
     body { display: grid; place-items: center; font-family: system-ui, sans-serif; }
     /* touch-action: fingers drive the game, not page scrolling or zooming. */
     canvas { max-width: 100%; max-height: 100%; outline: none; touch-action: none; }
+    #webgl2-missing {
+      position: fixed; inset: 0; margin: auto; width: min(32em, 90vw); height: fit-content;
+      padding: 16px 20px; border-radius: 8px; background: #3a1c1c; line-height: 1.5;
+    }
     #focus-hint {
       position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
       padding: 8px 16px; border-radius: 999px; background: rgba(0, 0, 0, 0.75);
@@ -20,8 +24,18 @@
 <body>
   <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
   <div id="focus-hint">Click the game to use the keyboard</div>
+  <div id="webgl2-missing" hidden>
+    This game needs WebGL 2, which this browser has turned off or does not support.
+    Try an up-to-date Chrome, Edge, Firefox or Safari, with hardware acceleration on.
+  </div>
   <script>
     var Module = { canvas: document.getElementById('canvas') };
+
+    // The game is built for WebGL 2. Without it raylib cannot create a context, so say why
+    // instead of leaving a blank page.
+    if (!document.createElement('canvas').getContext('webgl2')) {
+      document.getElementById('webgl2-missing').hidden = false;
+    }
 
     (function () {
       var canvas = Module.canvas;
