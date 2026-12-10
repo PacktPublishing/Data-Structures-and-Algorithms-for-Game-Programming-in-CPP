@@ -22,6 +22,8 @@ Zhenyu George Li, Charles Shih-I Yeh</p>
   <summary><h2>December 2026 Update</summary>
 <p>
 <ul>
+  <li>Fix a transform update bug in SceneActor.</li>
+  <li>Bump old Visual Studio 2022 project settings to supprt C++ 17.</li>
   <li>Upgrade Android build to use OpenGL ES 3.0, so Android can use same shaders as desktop.</li>
   <li>Upgrade Web Emscripten build to use WebGL 2.0, so web builds can use same shaders as desktop.</li>
   <li>knight framework: Add GPUTimer class and GPUCaps class</li>
