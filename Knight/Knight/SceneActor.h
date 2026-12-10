@@ -19,6 +19,10 @@ public:
 
 	bool AddComponent(Component* Component) override;
 	bool Update(float ElapsedSeconds) override;
+	// Rebuilds the local and world matrices and the world bounding box from Position, Rotation,
+	// Scale and the parent's world matrix. Update() calls it before updating the components and
+	// children; call it directly after moving an actor outside the scene update.
+	void UpdateWorldTransform();
 	
 	const Matrix* GetTransformMatrix();
 	const Matrix* GetRotationMatrix();

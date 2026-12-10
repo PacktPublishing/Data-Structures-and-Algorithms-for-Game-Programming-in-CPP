@@ -38,13 +38,22 @@ bool SceneActor::AddComponent(Component* Component)
 	return false;
 }
 
+// The actor's own matrices come first, then its components and children (SceneObject::Update):
+// a ModelComponent copies the world matrix during its update, and a child builds its world
+// matrix from this one, so both must see this frame's transform, not the last frame's.
 bool SceneActor::Update(float ElapsedSeconds)
 {
-	if (!__super::Update(ElapsedSeconds))
+	if (!IsActive)
 	{
 		return false;
 	}
-	
+
+	UpdateWorldTransform();
+	return __super::Update(ElapsedSeconds);
+}
+
+void SceneActor::UpdateWorldTransform()
+{
 	_MatTranslation = MatrixTranslate(Position.x, Position.y, Position.z);
 	_MatRotation = MatrixRotateXYZ(Vector3{ DEG2RAD * Rotation.x, DEG2RAD * Rotation.y, DEG2RAD * Rotation.z });
 	_MatScale = MatrixScale(Scale.x, Scale.y, Scale.z);
@@ -68,8 +77,6 @@ bool SceneActor::Update(float ElapsedSeconds)
 	}
 
 	UpdateCachedWorldBoundingBox();
-
-	return true;
 }
 
 const Matrix* SceneActor::GetTransformMatrix()
