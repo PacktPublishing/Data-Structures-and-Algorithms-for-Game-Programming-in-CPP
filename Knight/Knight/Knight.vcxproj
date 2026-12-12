@@ -181,6 +181,7 @@
     <ClInclude Include="InputBackend.h" />
     <ClInclude Include="InputSystem.h" />
     <ClInclude Include="KnightUtils.h" />
+    <ClInclude Include="LitDepthRenderPass.h" />
     <ClInclude Include="LitRenderPass.h" />
     <ClInclude Include="OrthogonalCamera.h" />
     <ClInclude Include="PerspectiveCamera.h" />
@@ -211,6 +212,7 @@
     <ClCompile Include="GpuTimer.cpp" />
     <ClCompile Include="InputBackend.cpp" />
     <ClCompile Include="InputSystem.cpp" />
+    <ClCompile Include="LitDepthRenderPass.cpp" />
     <ClCompile Include="LitRenderPass.cpp" />
     <ClCompile Include="ModelComponent.cpp" />
     <ClCompile Include="OrthogonalCamera.cpp" />
